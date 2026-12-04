@@ -82,8 +82,14 @@ def operator(tmp_path, monkeypatch):
     monkeypatch.setattr(ctl, "resolve_revision", lambda requested: COMMIT)
     downloads = {"candidate": delivery_for(SOURCE)}
     monkeypatch.setattr(ctl, "download_delivery", lambda revision: downloads["candidate"])
-    return {"root": root, "tools": tools, "state": state, "path": path,
-            "downloads": downloads, "tmp": tmp_path}
+    return {
+        "root": root,
+        "tools": tools,
+        "state": state,
+        "path": path,
+        "downloads": downloads,
+        "tmp": tmp_path,
+    }
 
 
 def candidate_temps(root: Path) -> list[Path]:

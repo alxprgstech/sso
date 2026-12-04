@@ -56,6 +56,7 @@ def shutdown_sentry(timeout: float = 2) -> None:
 
     sentry_sdk.get_client().close(timeout=timeout)
 
+
 _routes: list[tuple[str, re.Pattern[str]]] = []
 _EXCLUDED = {
     "/health/live",
