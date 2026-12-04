@@ -31,7 +31,7 @@ httpx==0.28.1
 idna==3.20
 iniconfig==2.3.0
 jmespath==1.1.0
-joserfc==1.7.5
+joserfc==1.8.0
 libRt==0.15.0; platform_python_implementation != "PyPy"
 Mako==1.4.3
 MarkupSafe==3.0.3
@@ -43,7 +43,7 @@ pluggy==1.6.0
 psycopg-binary==3.3.6
 psycopg==3.3.6
 sentry-sdk==2.71.0
-pyasn1==0.6.4
+pyasn1==0.6.5
 pyasn1_modules==0.4.2
 pycparser==3.0
 pydantic-settings==2.15.0
