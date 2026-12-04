@@ -31,9 +31,21 @@ ENTRY = DEPLOY / "ssoctl.py"
 ARTIFACT = DEPLOY / "operator/ssoctl.py"
 PROVENANCE = DEPLOY / "operator-provenance.json"
 REQUIRED_COMMANDS = (
-    "configure", "backup", "renew", "test-alert", "admin", "status", "maintenance",
-    "resume", "mfa-status", "enable-mfa", "recover-admin", "admin-status", "deploy",
-    "verify-backup", "self-update",
+    "configure",
+    "backup",
+    "renew",
+    "test-alert",
+    "admin",
+    "status",
+    "maintenance",
+    "resume",
+    "mfa-status",
+    "enable-mfa",
+    "recover-admin",
+    "admin-status",
+    "deploy",
+    "verify-backup",
+    "self-update",
 )
 
 spec = importlib.util.spec_from_file_location("sso_ec2_operator", ENTRY)
@@ -159,8 +171,12 @@ def test_recover_admin_help_keeps_required_interface():
     result = run_entry("recover-admin", "--help")
     assert result.returncode == 0, result.stderr
     for expected in (
-        "--username", "--reason", "--confirm",
-        "lost_factor", "compromised", "owner_request",
+        "--username",
+        "--reason",
+        "--confirm",
+        "lost_factor",
+        "compromised",
+        "owner_request",
     ):
         assert expected in result.stdout
 
@@ -229,7 +245,9 @@ def test_operator_identity_comes_from_the_delivery_not_the_application():
 
 def test_installed_path_matches_the_unchanged_bootstrap_policy():
     bootstrap = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
-    assert 'install -m 0755 "$here/operator/ssoctl.py" /opt/alxprgs-sso/tools/ssoctl.py' in bootstrap
+    assert (
+        'install -m 0755 "$here/operator/ssoctl.py" /opt/alxprgs-sso/tools/ssoctl.py' in bootstrap
+    )
     assert '"$here/operator-provenance.json"' in bootstrap
     assert "NOPASSWD: /usr/local/sbin/ssoctl deploy *" in bootstrap
     assert 'exec /usr/bin/python3 /opt/alxprgs-sso/tools/ssoctl.py "$@"' in bootstrap
