@@ -2,6 +2,8 @@
 
 ## Точка продолжения
 
+- CI-RECOVERY-01 — done локально: устранены CVE (`joserfc==1.8.0`, `pyasn1==0.6.5`, `react-router 7.18.7`, `cross-spawn 7.1.2`, Alpine `python:3.13.18-alpine3.24` / `nginx:1.30.8-alpine`), исправлен `ruff format` в отдельном commit, выровнен конечный `\n` в `logo-adaptive.svg` и `source-manifest.json`, актуализирован `.secrets.baseline`; детали проверок и ограничение Docker Desktop `containerd-snapshotter` для `check_ec2_runtime.py` — в [плане](plan.md) и [журнале](worklog.md). Ветка `new/fix-ci-deps-format-svg` готова к Draft PR без merge/deploy; следующий шаг — GitHub Actions CI и независимое review для verified transport `ctl #10`.
+
 - CD-ALX3-PULL-01 — in_progress. Ветка `new/alx3-pull-transport` сохраняет проверку и сборку SSO transport и добавляет режим публикации для ALX-3. Локально прошли 39 тестов CD и 14 подслучаев. Установка свежего пакета на ALX-3 и откат ожидают проверки.
 
 - PERF-PROFILE-01 — done локально: измерены RAM/CPU SSO в Docker-стенде, выполнены безопасные оптимизации (healthcheck без импорта приложения, ленивые boto3/Sentry, переиспользование пользователя сессии) и повторные замеры; простой backend 24,59 % → 0,63 % ядра, RAM 100,4 → 83,4 МиБ, `/me` 14 → 9 SQL-запросов. Отчёт — [профиль ресурсов](performance/2026-11-04-resource-profile.md), данные — `docs/performance/data/`, [PR #42](https://github.com/alxprgstech/sso/pull/42). GitHub CI/CD не запускался, production не изменялся; следующий шаг — review PR и подтверждение latency на EC2-подобном диске.
