@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13.16-alpine3.24@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d929a AS builder
+FROM python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e AS builder
 
 WORKDIR /src
 COPY requirements-build-lock-hashed.txt /tmp/requirements-build-lock-hashed.txt
@@ -11,7 +11,7 @@ ARG ALX_BUILD_SHA
 RUN ALX_BUILD_SHA="$ALX_BUILD_SHA" python -c 'import json,os,pathlib,re; v=pathlib.Path("VERSION").read_text().strip(); s=os.environ["ALX_BUILD_SHA"]; assert re.fullmatch("[a-f0-9]{40}",s), "Supply verified ALX_BUILD_SHA"; pathlib.Path("backend/app/_build_info.json").write_text(json.dumps(dict(version=v,commit_sha=s,release=f"alxprgs-sso@{v}+{s}")))' \
     && python -m build --wheel --no-isolation --outdir /wheels backend
 
-FROM python:3.13.16-alpine3.24@sha256:2d9aefe2fef018a7eb2c13064c89c71929800fd2e5dccdbf52ea5da5bb8d929a
+FROM python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

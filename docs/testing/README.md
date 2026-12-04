@@ -4,7 +4,7 @@
 
 ## Среда
 
-CI использует Python 3.12 и Node.js 24; backend image — Python 3.13.16, PostgreSQL — 16. Устанавливайте зависимости командой `python -m pip install --require-hashes -r requirements-lock-hashed.txt` в отдельную Python-среду, frontend — через `npm ci`. Полный requirements-lock.txt включает build/setuptools/wheel; requirements-build-lock.txt — сокращённый набор backend builder, его одного недостаточно для setuptools-сборки SDK. В Windows предпочтителен `PYTHONUTF8=1`.
+CI использует Python 3.12 и Node.js 24; backend image — Python 3.13.18, PostgreSQL — 16. Устанавливайте зависимости командой `python -m pip install --require-hashes -r requirements-lock-hashed.txt` в отдельную Python-среду, frontend — через `npm ci`. Полный requirements-lock.txt включает build/setuptools/wheel; requirements-build-lock.txt — сокращённый набор backend builder, его одного недостаточно для setuptools-сборки SDK. В Windows предпочтителен `PYTHONUTF8=1`.
 
 Интеграция требует отдельной синтетической PostgreSQL. `TEST_DATABASE_URL` экспортируется явно, не извлекается guard из dotenv. Guard проверяет допустимое имя, выделенную цель и существующий marker до очистки таблиц. Не используйте рабочую Compose БД и не создавайте marker на существующей базе. [Эксплуатация тестовой БД](../operations.md) и `scripts/init_fresh_ci_test_marker.py --help` описывают условия fresh/local-fresh; fixture не создаёт marker автоматически.
 
