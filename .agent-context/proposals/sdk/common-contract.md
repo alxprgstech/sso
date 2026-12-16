@@ -25,7 +25,9 @@ Core не знает о фреймворках и не хранит состоя
 
 | Параметр | Обязателен | Default | Правило |
 | --- | --- | --- | --- |
-| `issuer` | Да (или discovery URL) | — | Точный HTTPS URL; в production сравнивается буквально |
+| `issuer` | Да (явно или из discovery) | — | Точное значение `iss`; сравнивается буквально, не выводится из transport URL |
+| `transport_url` | Нет | origin из `issuer` | Куда идут HTTP-запросы (proxy/alias/localhost); не влияет на проверку `iss` |
+| `discovery_url` | Альтернатива issuer | `{issuer}/.well-known/openid-configuration` | Документ проверяется на совпадение `issuer` |
 | `client_id` | Да | — | ≤64 символов |
 | `client_secret` | Для confidential | None | Секрет; redacted в Debug/логах |
 | `redirect_uri` | Для flow | None | Точный зарегистрированный URI |
@@ -128,3 +130,74 @@ SsoError
 - SemVer; публичный контракт = экспортируемые типы/функции + документированные коды ошибок.
 - Стандартные OIDC-клиенты без SDK должны продолжать работать с SSO; SDK не вводит обязательных серверных расширений.
 - Test vectors версионируются (`vectors/v1`), SDK обязан проходить их все.
+- `schema_version` manifest и версия vectors независимы от версии SDK.
+
+## 10. Issuer и transport URL
+
+Это разные сущности, и их смешение — источник реальных ошибок:
+
+| Понятие | Что это | Пример SSO |
+| --- | --- | --- |
+| `issuer` | Идентичность OP, значение claim `iss` | `https://auth.alxprgs.tech` |
+| `transport_url` | Сетевой адрес для HTTP | `https://auth.alxprgs.tech` в production, `http://localhost:3000` локально |
+
+Правила:
+1. Проверка токена всегда использует `issuer`, никогда `transport_url`.
+2. Запрещено молча подставлять `transport_url` как ожидаемый issuer (текущее поведение Python SDK `expected_issuer or self.server_url` — источник ложных PASS/FAIL).
+3. Если issuer не задан явно, он берётся из проверенного discovery-документа, а discovery-документ обязан совпасть с транспортом (или с явно заданным ожидаемым issuer).
+4. Discovery URL строится из transport, но `issuer` в ответе проверяется отдельно.
+5. В local-профиле `transport_url` может быть `http://localhost:...`, а issuer остаётся production-значением, если сервер так сконфигурирован (`OIDC_ISSUER` не переопределяется start-скриптами).
+
+## 11. Единый контракт валидации (сервер, Python, Rust)
+
+Один нормативный набор правил и данных:
+
+```
+vectors/v1/
+  claims.schema.json      # типы и ограничения claims
+  errors.json             # нормализованные коды ошибок
+  vectors/*.json          # позитивные/негативные кейсы
+```
+
+- Серверный `app/core/token_*.py` остаётся reference-реализацией, но **не копируется** в SDK.
+- Python и Rust реализуют проверку по `claims.schema.json` и обязаны пройти все `vectors`.
+- Каждый вектор содержит: `name`, `issuer`, `jwks`, `token`, `now`, `expect {ok, error, reason}`.
+- Коды ошибок нормализованы (`errors.json`) и одинаковы во всех трёх реализациях.
+- CI всех трёх проектов запускает один и тот же раннер векторов; пропуск хотя бы одного вектора = fail.
+- Изменение поведения = новый вектор + повышение версии vectors; старые векторы не редактируются.
+- SDK объявляет поддерживаемую версию vectors; несовместимость явно диагностируется.
+
+## 12. Ответственность SDK и приложения
+
+| Область | SDK | Приложение (RP) |
+| --- | --- | --- |
+| Подпись, issuer, audience, время, `token_use`, профиль claims | Обязательно | Не должно ослаблять |
+| JWKS fetch/кэш/rotation | Да | Конфигурация URL |
+| PKCE/state/nonce генерация | Да | Хранение flow, привязка к браузерной cookie |
+| Обмен code/refresh/revoke/logout URL | Да | Хранение токенов, ротация и замена refresh |
+| Step-up proof: серверный redeem + локальная проверка | Да | Решение о выполнении действия, собственная проверка action state |
+| CSRF своих мутаций, cookie-флаги | Нет | Да |
+| Бизнес-роли/объектные права | Нет | Да |
+| Решение «достаточен ли assurance» для действия | Предоставляет факты (`amr`/`acr`) | Да, по собственной политике |
+| Хранение client secret | Нет (только принимает) | Да, server-side |
+| Логи без секретов | Redaction своих типов | Не логировать токены |
+| HTTP client lifecycle | Создаёт и переиспользует | Закрывает (`aclose`/Drop) |
+
+## 13. Жизненный цикл HTTP-клиента
+
+- Один клиент на экземпляр `SSOClient`/`SsoClient`; не создавать на каждый запрос.
+- Python: ленивое создание `httpx.AsyncClient`, методы `aclose()` и `async with`; приложение обязано закрыть. Sync-фасад использует отдельный `httpx.Client`.
+- Rust: `reqwest::Client` хранится внутри `SsoClient` (клонируется по `Arc`), закрытие по Drop; per-request timeouts.
+- Без глобальных singleton: приложение управляет временем жизни.
+- Настройки: total/connect timeout, без redirects, TLS verify всегда, proxy только явной конфигурацией.
+- Повторные запросы: ограниченный retry только для idempotent GET (JWKS/discovery); token exchange без retry.
+
+## 14. Предотвращение расхождения (drift)
+
+1. Один источник векторов и `claims.schema.json`.
+2. Обязательный прогон векторов в CI SSO, Python и Rust.
+3. Нормализованные коды ошибок из `errors.json`.
+4. Запрет копирования серверных модулей в SDK без договора о векторах.
+5. Дифференциальный тест: один вход → три результата → сравнение.
+6. При расхождении блокируется релиз SDK, а не ослабляется вектор.
+7. Документированная версия контракта в manifest SDK и в `.agent-context/manifest.json` SSO (`extensions.sdk_contract`).

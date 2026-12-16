@@ -14,11 +14,17 @@
 - [ ] `?ai_mode=1`, `?ai_mode=on`, `?ai_mode=true` → `200`, `Content-Type: text/markdown; charset=utf-8`.
 - [ ] `?ai_mode=0/off/false` → HTML.
 - [ ] `Accept: text/markdown` (без параметра и с `q`-приоритетом) → Markdown.
-- [ ] `Accept: text/markdown;q=0` → HTML.
-- [ ] `ai_mode` имеет приоритет над `Accept`.
+- [ ] `Accept: text/markdown;q=0` → HTML (или 406, если HTML тоже запрещён).
+- [ ] `Accept: text/markdown, text/html;q=0.9` → Markdown; `text/html, */*;q=0.1` → HTML.
+- [ ] `Accept: */*` и `Accept: text/*` → HTML (tie-break).
+- [ ] `Accept: application/json` → 406 c `Vary: Accept`.
+- [ ] Некорректный `q` не приводит к 500.
+- [ ] `ai_mode` имеет приоритет над `Accept`; конфликт `ai_mode=1` + `Accept: text/markdown;q=0` → 406.
 - [ ] `HEAD` возвращает те же заголовки без тела.
-- [ ] Неизвестный `ai_mode` → 400 без отражения значения.
+- [ ] Неизвестный `ai_mode` → 400 без отражения значения, `no-store`.
 - [ ] Повторяющийся `ai_mode` → 400.
+- [ ] `If-None-Match` с ETag Markdown → 304 без тела, с `Vary`/`ETag`; ETag HTML не совпадает.
+- [ ] `ai_mode` входит в ключ кэша: два URL кэшируются независимо.
 - [ ] UTF-8, кириллица, Markdown-спецсимволы экранированы.
 
 ## 3. Неподдерживаемые маршруты
@@ -37,11 +43,14 @@
 
 ## 5. Кеш и заголовки
 
-- [ ] `Vary: Accept` присутствует.
-- [ ] `Cache-Control` Markdown и 400-ответов корректен; ошибки не кэшируются.
-- [ ] `ETag` меняется при изменении документа; 304 работает.
+- [ ] `Vary: Accept` присутствует и на HTML, и на Markdown allowlist-ответах.
+- [ ] `Cache-Control` Markdown = `public, max-age=300, must-revalidate`; HTML сохраняет текущую политику; 400/406 — `no-store`.
+- [ ] ETag Markdown и HTML различаются; меняется при изменении документа/версии.
+- [ ] `304` работает для каждого представления отдельно и не содержит тела.
 - [ ] `X-Content-Type-Options: nosniff`.
 - [ ] `Content-Type` соответствует телу (никакой подмены).
+- [ ] Maintenance mode: allowlist-путь при наличии маркера отдаёт 503 (HTML maintenance), не Markdown.
+- [ ] `/privacy/` (со слэшем) остаётся SPA HTML и не ломается.
 
 ## 6. Содержательная согласованность
 

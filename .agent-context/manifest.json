@@ -1,101 +1,742 @@
 {
   "schema_version": 1,
-  "project": "ALXPRGS SSO",
-  "repository": "https://github.com/alxprgstech/sso",
+  "name": "alxprgs-sso-agent-context",
+  "repository": "alxprgstech/sso",
+  "main_branch": "main",
+  "entrypoint": ".agent-context/README.md",
+  "issue_index": ".agent-context/issues/README.md",
+  "state_file": ".agent-context/audit-state.json",
   "source_revision": "1e2a216cfcdc44cbb232dd5ca7ca4c9de33ebd5f",
-  "source_branch": "main",
-  "researched_at": "2026-12-16",
-  "product_version": "0.3.0",
-  "migration_head": "0016_session_assurance",
+  "audit_date": "2026-12-16",
   "language": "ru",
-  "purpose": "Долговременная техническая память AI-агентов по ALXPRGS SSO: архитектура, аудит, Issues, SDK и AI Mode.",
-  "how_to_use": {
-    "start": "README.md",
-    "find_by_issue": "issues/<number>.md",
-    "check_freshness": "Сравнить source_revision с текущим HEAD и затронутые файлы из documents[].source_files",
-    "do_not_load_everything": true
+  "generator": "ALXPRGS SSO comprehensive agent context audit",
+  "facts": {
+    "tracked_files": 547,
+    "backend_python_files": 75,
+    "unit_test_files": 71,
+    "integration_test_files": 46,
+    "frontend_ts_files": 65,
+    "alembic_migrations": 16,
+    "sdk_python_files": 12,
+    "docs_markdown_files": 84,
+    "adr_count": 38,
+    "open_issues_analyzed": 16,
+    "issues_created": 9,
+    "schema_revision": "0016_session_assurance",
+    "product_version": "0.3.0"
   },
-  "subsystems": [
-    {"id": "oauth-oidc", "title": "OAuth 2.0 / OIDC Provider", "doc": "oauth-oidc.md", "source": ["backend/app/api/oidc.py", "backend/app/services/oidc_service.py"]},
-    {"id": "tokens", "title": "JWT и выпуск токенов", "doc": "tokens.md", "source": ["backend/app/core/security.py", "backend/app/core/token_profiles.py", "backend/app/services/oidc_service.py"]},
-    {"id": "sessions", "title": "Browser-сессии SSO", "doc": "sessions.md", "source": ["backend/app/api/deps.py", "backend/app/services/auth_service.py", "backend/app/models/session.py"]},
-    {"id": "authentication", "title": "Пароль, регистрация, email", "doc": "authentication.md", "source": ["backend/app/services/auth_service.py", "backend/app/services/registration_service.py", "backend/app/services/mfa_service.py"]},
-    {"id": "mfa", "title": "TOTP, recovery codes, assurance", "doc": "mfa.md", "source": ["backend/app/services/totp_service.py", "backend/app/services/recovery_codes_service.py", "backend/app/services/session_assurance.py"]},
-    {"id": "webauthn", "title": "Passkey / WebAuthn", "doc": "webauthn.md", "source": ["backend/app/services/mfa_service.py", "backend/app/services/webauthn_assertion.py"]},
-    {"id": "step-up", "title": "External transaction step-up", "doc": "step-up.md", "source": ["backend/app/services/step_up_service.py", "backend/app/services/step_up_policy.py", "backend/app/api/step_up.py"]},
-    {"id": "authorization", "title": "RBAC и административный доступ", "doc": "authorization.md", "source": ["backend/app/core/rbac.py", "backend/app/api/admin.py", "backend/app/services/admin_service.py"]},
-    {"id": "privacy", "title": "Согласия, удаление, хранение", "doc": "privacy.md", "source": ["backend/app/services/privacy_service.py", "backend/app/api/privacy.py", "backend/app/legal.py"]},
-    {"id": "audit", "title": "Аудит и логи", "doc": "audit-logging.md", "source": ["backend/app/services/audit_service.py", "backend/app/services/denied_audit.py", "backend/app/logging_config.py"]},
-    {"id": "frontend", "title": "React SPA", "doc": "frontend.md", "source": ["frontend/src/App.tsx", "frontend/src/api/client.ts", "frontend/src/routing/gates.ts"]},
-    {"id": "sdk", "title": "Python SDK", "doc": "integrations.md", "source": ["packages/python-sdk/alxprgs_sso"]},
-    {"id": "testing", "title": "Тестовый стенд", "doc": "testing.md", "source": ["tests", "frontend/e2e"]},
-    {"id": "ci-cd", "title": "CI/CD", "doc": "ci-cd.md", "source": [".github/workflows"]},
-    {"id": "deployment", "title": "Docker/EC2", "doc": "deployment.md", "source": ["docker-compose.yml", "deploy/ec2"]}
-  ],
   "documents": [
-    {"id": "architecture", "path": "architecture.md", "title": "Архитектура", "tags": ["overview", "trust-boundaries"], "source_files": ["backend/app/main.py", "frontend/src/App.tsx"], "related": ["backend.md", "security.md"]},
-    {"id": "repository-map", "path": "repository-map.md", "title": "Карта репозитория", "tags": ["navigation"], "source_files": [], "related": ["architecture.md"]},
-    {"id": "backend", "path": "backend.md", "title": "Backend", "tags": ["fastapi", "middleware"], "source_files": ["backend/app/main.py", "backend/app/api", "backend/app/services", "backend/app/core"], "related": ["api.md", "database.md"]},
-    {"id": "frontend", "path": "frontend.md", "title": "Frontend", "tags": ["react", "routing"], "source_files": ["frontend/src"], "related": ["api.md"]},
-    {"id": "database", "path": "database.md", "title": "База данных", "tags": ["postgresql", "alembic", "models"], "source_files": ["backend/app/models", "backend/alembic/versions"], "related": ["backend.md", "privacy.md"]},
-    {"id": "api", "path": "api.md", "title": "HTTP API", "tags": ["api"], "source_files": ["backend/app/api", "backend/app/schemas"], "related": ["oauth-oidc.md"]},
-    {"id": "oauth-oidc", "path": "oauth-oidc.md", "title": "OAuth 2.0 / OIDC", "tags": ["oidc", "oauth", "pkce"], "source_files": ["backend/app/api/oidc.py", "backend/app/services/oidc_service.py"], "related": ["tokens.md", "sessions.md", "step-up.md"]},
-    {"id": "tokens", "path": "tokens.md", "title": "Токены", "tags": ["jwt", "jwks", "claims"], "source_files": ["backend/app/core/security.py", "backend/app/core/token_profiles.py", "packages/python-sdk/alxprgs_sso/token_profiles.py"], "related": ["oauth-oidc.md"]},
-    {"id": "sessions", "path": "sessions.md", "title": "Сессии", "tags": ["session", "csrf", "cookie"], "source_files": ["backend/app/api/deps.py", "backend/app/models/session.py"], "related": ["mfa.md"]},
-    {"id": "authentication", "path": "authentication.md", "title": "Аутентификация", "tags": ["password", "registration", "email"], "source_files": ["backend/app/services/auth_service.py", "backend/app/services/registration_service.py"], "related": ["mfa.md", "privacy.md"]},
-    {"id": "authorization", "path": "authorization.md", "title": "Авторизация и RBAC", "tags": ["rbac", "admin"], "source_files": ["backend/app/core/rbac.py", "backend/app/api/admin.py"], "related": ["sessions.md"]},
-    {"id": "mfa", "path": "mfa.md", "title": "MFA", "tags": ["totp", "recovery", "assurance"], "source_files": ["backend/app/services/totp_service.py", "backend/app/services/session_assurance.py"], "related": ["webauthn.md"]},
-    {"id": "webauthn", "path": "webauthn.md", "title": "WebAuthn", "tags": ["passkey", "webauthn"], "source_files": ["backend/app/services/mfa_service.py", "backend/app/services/webauthn_assertion.py"], "related": ["mfa.md"]},
-    {"id": "step-up", "path": "step-up.md", "title": "External step-up", "tags": ["step-up", "proof"], "source_files": ["backend/app/services/step_up_service.py", "backend/app/services/step_up_policy.py"], "related": ["oauth-oidc.md", "tokens.md"]},
-    {"id": "privacy", "path": "privacy.md", "title": "Privacy", "tags": ["consent", "deletion", "retention"], "source_files": ["backend/app/services/privacy_service.py", "backend/app/legal.py"], "related": ["audit-logging.md"]},
-    {"id": "audit-logging", "path": "audit-logging.md", "title": "Аудит и логи", "tags": ["audit", "logging", "sentry"], "source_files": ["backend/app/services/audit_service.py", "backend/app/logging_config.py"], "related": ["privacy.md", "security.md"]},
-    {"id": "security", "path": "security.md", "title": "Безопасность", "tags": ["security", "invariants"], "source_files": ["docs/security.md"], "related": ["audits/security-review.md"]},
-    {"id": "performance", "path": "performance.md", "title": "Производительность", "tags": ["ram", "cpu"], "source_files": ["docs/performance/2026-11-04-resource-profile.md"], "related": ["testing.md"]},
-    {"id": "integrations", "path": "integrations.md", "title": "Интеграции", "tags": ["sdk", "consumers"], "source_files": ["packages/python-sdk", "examples"], "related": ["proposals/sdk/README.md"]},
-    {"id": "testing", "path": "testing.md", "title": "Тестирование", "tags": ["pytest", "playwright", "vitest"], "source_files": ["tests", "frontend/e2e"], "related": ["ci-cd.md"]},
-    {"id": "ci-cd", "path": "ci-cd.md", "title": "CI/CD", "tags": ["github-actions"], "source_files": [".github/workflows"], "related": ["deployment.md"]},
-    {"id": "deployment", "path": "deployment.md", "title": "Развёртывание", "tags": ["docker", "ec2", "nginx"], "source_files": ["docker-compose.yml", "deploy/ec2"], "related": ["recovery.md"]},
-    {"id": "recovery", "path": "recovery.md", "title": "Восстановление", "tags": ["backup", "restore", "failures"], "source_files": ["scripts/backup_db.py", "scripts/restore_db.py"], "related": ["deployment.md"]},
-    {"id": "conventions", "path": "conventions.md", "title": "Соглашения", "tags": ["style"], "source_files": ["AGENTS.md", "docs/agent-policies.md"], "related": ["development-workflow.md"]},
-    {"id": "development-workflow", "path": "development-workflow.md", "title": "Процесс разработки", "tags": ["workflow"], "source_files": ["AGENTS.md", "docs/agent-policies.md"], "related": ["conventions.md"]},
-    {"id": "agent-workflow", "path": "agent-workflow.md", "title": "Продолжение работы агентами", "tags": ["agents", "context-refresh"], "source_files": [], "related": ["README.md", "audit-state.json"]},
-    {"id": "issue-dependencies", "path": "issue-dependencies.md", "title": "Карта зависимостей задач", "tags": ["planning", "dependencies"], "source_files": [], "related": ["issues/README.md", "proposals/sdk/README.md"]},
-    {"id": "audit-index", "path": "audits/README.md", "title": "Индекс аудитов", "tags": ["audit"], "source_files": [], "related": ["audits/security-review.md"]},
-    {"id": "audit-architecture", "path": "audits/architecture-review.md", "title": "Архитектурный обзор", "tags": ["audit", "architecture"], "source_files": [], "related": ["architecture.md"]},
-    {"id": "audit-security", "path": "audits/security-review.md", "title": "Security review", "tags": ["audit", "security"], "source_files": [], "related": ["security.md"]},
-    {"id": "audit-reliability", "path": "audits/reliability-review.md", "title": "Reliability review", "tags": ["audit", "reliability"], "source_files": [], "related": ["recovery.md"]},
-    {"id": "audit-documentation", "path": "audits/documentation-review.md", "title": "Documentation review", "tags": ["audit", "docs"], "source_files": [], "related": ["issues/56.md", "issues/57.md"]}
-  ],
-  "proposals": {
-    "sdk": {
-      "path": "proposals/sdk/",
-      "documents": ["README.md", "current-integrations.md", "common-contract.md", "python-sdk.md", "rust-sdk.md", "security-model.md", "compatibility-testing.md", "distribution.md", "migration-plan.md"],
-      "issues": [66, 67, 68, 69]
+    {
+      "path": ".agent-context/architecture.md",
+      "purpose": "Общая архитектура SSO, компоненты, топология и границы доверия.",
+      "subsystems": [
+        "architecture",
+        "trust-boundaries"
+      ],
+      "keywords": [
+        "FastAPI",
+        "PostgreSQL",
+        "React",
+        "nginx",
+        "Docker"
+      ],
+      "source_paths": [
+        "backend/app",
+        "frontend/src",
+        "deploy"
+      ],
+      "related": [
+        "backend.md",
+        "security.md"
+      ]
     },
-    "ai-mode": {
-      "path": "proposals/ai-mode/",
-      "documents": ["README.md", "route-classification.md", "architecture-options.md", "http-contract.md", "security-model.md", "performance.md", "acceptance-plan.md"],
-      "issues": [70]
+    {
+      "path": ".agent-context/repository-map.md",
+      "purpose": "Карта репозитория: где что лежит и с чего начать.",
+      "subsystems": [
+        "structure",
+        "navigation"
+      ],
+      "keywords": [
+        "repository map",
+        "entry points"
+      ],
+      "source_paths": [],
+      "related": [
+        "architecture.md"
+      ]
+    },
+    {
+      "path": ".agent-context/backend.md",
+      "purpose": "FastAPI-приложение: middleware, роутеры, зависимости, обработчики ошибок.",
+      "subsystems": [
+        "backend",
+        "api"
+      ],
+      "keywords": [
+        "FastAPI",
+        "middleware",
+        "routers",
+        "deps.py"
+      ],
+      "source_paths": [
+        "backend/app/main.py",
+        "backend/app/api",
+        "backend/app/core"
+      ],
+      "related": [
+        "api.md",
+        "database.md"
+      ]
+    },
+    {
+      "path": ".agent-context/frontend.md",
+      "purpose": "React SPA: маршруты, gating, API-клиент, страницы и безопасность UI.",
+      "subsystems": [
+        "frontend"
+      ],
+      "keywords": [
+        "React",
+        "TypeScript",
+        "Vite",
+        "React Router",
+        "CSRF"
+      ],
+      "source_paths": [
+        "frontend/src"
+      ],
+      "related": [
+        "api.md",
+        "sessions.md"
+      ]
+    },
+    {
+      "path": ".agent-context/database.md",
+      "purpose": "Схема PostgreSQL, таблицы, миграции, транзакции и обслуживание.",
+      "subsystems": [
+        "database",
+        "migrations"
+      ],
+      "keywords": [
+        "PostgreSQL",
+        "SQLAlchemy",
+        "Alembic",
+        "FOR UPDATE"
+      ],
+      "source_paths": [
+        "backend/app/models",
+        "backend/alembic/versions"
+      ],
+      "related": [
+        "backend.md",
+        "privacy.md"
+      ]
+    },
+    {
+      "path": ".agent-context/api.md",
+      "purpose": "HTTP API SSO: маршруты, контракты ошибок, инварианты.",
+      "subsystems": [
+        "api",
+        "contracts"
+      ],
+      "keywords": [
+        "OpenAPI",
+        "OAuth errors",
+        "CSRF",
+        "no-store"
+      ],
+      "source_paths": [
+        "backend/app/api",
+        "backend/app/schemas"
+      ],
+      "related": [
+        "oauth-oidc.md",
+        "backend.md"
+      ]
+    },
+    {
+      "path": ".agent-context/oauth-oidc.md",
+      "purpose": "OAuth 2.0/OIDC Provider: authorize, token, userinfo, revoke, logout, discovery.",
+      "subsystems": [
+        "oauth-oidc",
+        "protocol"
+      ],
+      "keywords": [
+        "OIDC",
+        "PKCE",
+        "authorization code",
+        "refresh rotation",
+        "RFC 7009"
+      ],
+      "source_paths": [
+        "backend/app/api/oidc.py",
+        "backend/app/services/oidc_service.py",
+        "backend/app/core/security.py"
+      ],
+      "related": [
+        "tokens.md",
+        "sessions.md",
+        "step-up.md"
+      ]
+    },
+    {
+      "path": ".agent-context/tokens.md",
+      "purpose": "Типы JWT, claims, подпись, JWKS, проверка на сервере и в SDK.",
+      "subsystems": [
+        "tokens",
+        "jwt"
+      ],
+      "keywords": [
+        "RS256",
+        "kid",
+        "token_use",
+        "amr",
+        "acr",
+        "security_revision"
+      ],
+      "source_paths": [
+        "backend/app/core/security.py",
+        "backend/app/core/token_profiles.py",
+        "packages/python-sdk/alxprgs_sso/token_profiles.py"
+      ],
+      "related": [
+        "oauth-oidc.md"
+      ]
+    },
+    {
+      "path": ".agent-context/sessions.md",
+      "purpose": "Browser-сессии SSO, cookie, CSRF, purpose, assurance и TTL.",
+      "subsystems": [
+        "sessions"
+      ],
+      "keywords": [
+        "__Host- cookie",
+        "HttpOnly",
+        "SameSite",
+        "CSRF",
+        "mfa_verified"
+      ],
+      "source_paths": [
+        "backend/app/api/deps.py",
+        "backend/app/services/auth_service.py",
+        "backend/app/models/session.py"
+      ],
+      "related": [
+        "mfa.md"
+      ]
+    },
+    {
+      "path": ".agent-context/authentication.md",
+      "purpose": "Пароли, регистрация, email-подтверждение, восстановление, вход.",
+      "subsystems": [
+        "authentication"
+      ],
+      "keywords": [
+        "Argon2id",
+        "registration",
+        "pending",
+        "email verification"
+      ],
+      "source_paths": [
+        "backend/app/services/auth_service.py",
+        "backend/app/services/registration_service.py"
+      ],
+      "related": [
+        "mfa.md",
+        "privacy.md"
+      ]
+    },
+    {
+      "path": ".agent-context/authorization.md",
+      "purpose": "RBAC, административные проверки, инвариант последнего администратора, ownership.",
+      "subsystems": [
+        "authorization",
+        "rbac"
+      ],
+      "keywords": [
+        "admin",
+        "superuser",
+        "last admin",
+        "403"
+      ],
+      "source_paths": [
+        "backend/app/core/rbac.py",
+        "backend/app/api/admin.py",
+        "backend/app/services/admin_service.py"
+      ],
+      "related": [
+        "sessions.md",
+        "mfa.md"
+      ]
+    },
+    {
+      "path": ".agent-context/mfa.md",
+      "purpose": "TOTP, recovery codes, session assurance и административная MFA-политика.",
+      "subsystems": [
+        "mfa",
+        "assurance"
+      ],
+      "keywords": [
+        "TOTP",
+        "recovery codes",
+        "mfa_verified",
+        "amr"
+      ],
+      "source_paths": [
+        "backend/app/services/totp_service.py",
+        "backend/app/services/recovery_codes_service.py",
+        "backend/app/services/session_assurance.py"
+      ],
+      "related": [
+        "webauthn.md"
+      ]
+    },
+    {
+      "path": ".agent-context/webauthn.md",
+      "purpose": "Passkey/WebAuthn: регистрация, аутентификация, challenge lifecycle, UV/origin/RP.",
+      "subsystems": [
+        "webauthn",
+        "passkey"
+      ],
+      "keywords": [
+        "WebAuthn",
+        "passkey",
+        "user verification",
+        "sign_count"
+      ],
+      "source_paths": [
+        "backend/app/services/mfa_service.py",
+        "backend/app/services/webauthn_assertion.py"
+      ],
+      "related": [
+        "mfa.md"
+      ]
+    },
+    {
+      "path": ".agent-context/step-up.md",
+      "purpose": "External transaction step-up: политика assurance, привязка, redemption proof.",
+      "subsystems": [
+        "step-up"
+      ],
+      "keywords": [
+        "external_step_up_proof",
+        "PKCE",
+        "assurance",
+        "replay"
+      ],
+      "source_paths": [
+        "backend/app/services/step_up_service.py",
+        "backend/app/services/step_up_policy.py",
+        "backend/app/api/step_up.py"
+      ],
+      "related": [
+        "oauth-oidc.md",
+        "tokens.md"
+      ]
+    },
+    {
+      "path": ".agent-context/privacy.md",
+      "purpose": "Согласия, удаление аккаунта, сроки хранения и минимизация PII.",
+      "subsystems": [
+        "privacy",
+        "retention"
+      ],
+      "keywords": [
+        "legal acceptance",
+        "deletion",
+        "erasure",
+        "backup restore"
+      ],
+      "source_paths": [
+        "backend/app/services/privacy_service.py",
+        "backend/app/api/privacy.py",
+        "backend/app/legal.py"
+      ],
+      "related": [
+        "audit-logging.md"
+      ]
+    },
+    {
+      "path": ".agent-context/audit-logging.md",
+      "purpose": "Аудит-события, scrubbing, анонимные отказы, stdout и Sentry.",
+      "subsystems": [
+        "audit",
+        "observability"
+      ],
+      "keywords": [
+        "audit_events",
+        "redaction",
+        "denied audit",
+        "SafeFormatter"
+      ],
+      "source_paths": [
+        "backend/app/services/audit_service.py",
+        "backend/app/services/denied_audit.py",
+        "backend/app/logging_config.py"
+      ],
+      "related": [
+        "privacy.md",
+        "security.md"
+      ]
+    },
+    {
+      "path": ".agent-context/security.md",
+      "purpose": "Сводная модель безопасности, подтверждённые меры и остаточные риски.",
+      "subsystems": [
+        "security"
+      ],
+      "keywords": [
+        "threat model",
+        "ASVS",
+        "invariants"
+      ],
+      "source_paths": [
+        "docs/security.md"
+      ],
+      "related": [
+        "audits/security-review.md"
+      ]
+    },
+    {
+      "path": ".agent-context/performance.md",
+      "purpose": "Ресурсный профиль, лимиты контейнеров и узкие места.",
+      "subsystems": [
+        "performance"
+      ],
+      "keywords": [
+        "RAM",
+        "CPU",
+        "SQL queries"
+      ],
+      "source_paths": [
+        "docs/performance/2026-11-04-resource-profile.md"
+      ],
+      "related": [
+        "testing.md"
+      ]
+    },
+    {
+      "path": ".agent-context/integrations.md",
+      "purpose": "SDK, примеры RP, внешние интеграции и потребители.",
+      "subsystems": [
+        "integrations",
+        "sdk"
+      ],
+      "keywords": [
+        "SSOClient",
+        "FastAPI",
+        "SES",
+        "Resend",
+        "Sentry"
+      ],
+      "source_paths": [
+        "packages/python-sdk",
+        "examples"
+      ],
+      "related": [
+        "proposals/sdk/README.md"
+      ]
+    },
+    {
+      "path": ".agent-context/testing.md",
+      "purpose": "Тестовый стенд: pytest, PostgreSQL, Vitest, Playwright, SDK.",
+      "subsystems": [
+        "testing"
+      ],
+      "keywords": [
+        "pytest",
+        "PostgreSQL",
+        "Playwright",
+        "Vitest"
+      ],
+      "source_paths": [
+        "tests",
+        "frontend/e2e"
+      ],
+      "related": [
+        "ci-cd.md"
+      ]
+    },
+    {
+      "path": ".agent-context/ci-cd.md",
+      "purpose": "GitHub Actions CI, CD на EC2/ALX-3 и release-политика.",
+      "subsystems": [
+        "ci-cd"
+      ],
+      "keywords": [
+        "GitHub Actions",
+        "Trivy",
+        "workflow_run",
+        "transport bundle"
+      ],
+      "source_paths": [
+        ".github/workflows"
+      ],
+      "related": [
+        "deployment.md"
+      ]
+    },
+    {
+      "path": ".agent-context/deployment.md",
+      "purpose": "Docker Compose, EC2/ALX-3, nginx, ssoctl, backups и maintenance.",
+      "subsystems": [
+        "deployment",
+        "operations"
+      ],
+      "keywords": [
+        "Docker",
+        "EC2",
+        "nginx",
+        "ssoctl"
+      ],
+      "source_paths": [
+        "docker-compose.yml",
+        "deploy"
+      ],
+      "related": [
+        "recovery.md"
+      ]
+    },
+    {
+      "path": ".agent-context/recovery.md",
+      "purpose": "Backup/restore, повторное применение журнала удалений и поведение при отказах.",
+      "subsystems": [
+        "recovery",
+        "operations"
+      ],
+      "keywords": [
+        "backup",
+        "restore",
+        "fail-closed"
+      ],
+      "source_paths": [
+        "scripts/backup_db.py",
+        "scripts/restore_db.py"
+      ],
+      "related": [
+        "deployment.md"
+      ]
+    },
+    {
+      "path": ".agent-context/conventions.md",
+      "purpose": "Соглашения кода, документации, тестов и Git.",
+      "subsystems": [
+        "conventions"
+      ],
+      "keywords": [
+        "Ruff",
+        "mypy",
+        "ESLint",
+        "style"
+      ],
+      "source_paths": [
+        "AGENTS.md",
+        "docs/agent-policies.md"
+      ],
+      "related": [
+        "development-workflow.md"
+      ]
+    },
+    {
+      "path": ".agent-context/development-workflow.md",
+      "purpose": "Как вносить изменения: ветки, план, проверки, PR.",
+      "subsystems": [
+        "workflow"
+      ],
+      "keywords": [
+        "branching",
+        "checks",
+        "PR"
+      ],
+      "source_paths": [
+        "AGENTS.md",
+        "docs/agent-policies.md"
+      ],
+      "related": [
+        "conventions.md"
+      ]
+    },
+    {
+      "path": ".agent-context/agent-workflow.md",
+      "purpose": "Механизм возобновления и обновления контекста будущими агентами.",
+      "subsystems": [
+        "agents",
+        "context-refresh"
+      ],
+      "keywords": [
+        "staleness",
+        "SHA",
+        "issue report"
+      ],
+      "source_paths": [],
+      "related": [
+        "README.md",
+        "audit-state.json"
+      ]
+    },
+    {
+      "path": ".agent-context/issue-dependencies.md",
+      "purpose": "Карта зависимостей задач, пересечений файлов и решений владельца.",
+      "subsystems": [
+        "planning",
+        "dependencies"
+      ],
+      "keywords": [
+        "blocking",
+        "recommended order",
+        "owner decisions"
+      ],
+      "source_paths": [],
+      "related": [
+        "issues/README.md",
+        "proposals/sdk/README.md"
+      ]
+    },
+    {
+      "path": ".agent-context/manifest-schema.md",
+      "purpose": "Общая схема manifest и правила совместимости ALXPRGS.",
+      "subsystems": [
+        "manifest",
+        "schema"
+      ],
+      "keywords": [
+        "schema_version",
+        "extensions",
+        "selection_hints"
+      ],
+      "source_paths": [
+        ".agent-context/manifest.json"
+      ],
+      "related": [
+        "README.md"
+      ]
+    },
+    {
+      "path": ".agent-context/audits/README.md",
+      "purpose": "Индекс аудитов и классификация утверждений.",
+      "subsystems": [
+        "audit"
+      ],
+      "keywords": [
+        "audit index"
+      ],
+      "source_paths": [],
+      "related": [
+        "audits/security-review.md"
+      ]
+    },
+    {
+      "path": ".agent-context/audits/architecture-review.md",
+      "purpose": "Архитектурный аудит: сильные стороны, недостатки, риски, долг.",
+      "subsystems": [
+        "audit",
+        "architecture"
+      ],
+      "keywords": [
+        "layering",
+        "locks",
+        "technical debt"
+      ],
+      "source_paths": [],
+      "related": [
+        "architecture.md"
+      ]
+    },
+    {
+      "path": ".agent-context/audits/security-review.md",
+      "purpose": "Defensive security review: области, подтверждённые находки, остаточные риски.",
+      "subsystems": [
+        "audit",
+        "security"
+      ],
+      "keywords": [
+        "ASVS",
+        "threat model",
+        "findings"
+      ],
+      "source_paths": [],
+      "related": [
+        "security.md"
+      ]
+    },
+    {
+      "path": ".agent-context/audits/reliability-review.md",
+      "purpose": "Надёжность: транзакции, конкурентность, ошибки, ресурсы.",
+      "subsystems": [
+        "audit",
+        "reliability"
+      ],
+      "keywords": [
+        "transactions",
+        "race",
+        "resource limits"
+      ],
+      "source_paths": [],
+      "related": [
+        "recovery.md"
+      ]
+    },
+    {
+      "path": ".agent-context/audits/documentation-review.md",
+      "purpose": "Сверка документации с кодом на SHA.",
+      "subsystems": [
+        "audit",
+        "documentation"
+      ],
+      "keywords": [
+        "stale docs",
+        "migration head",
+        "MFA default-on"
+      ],
+      "source_paths": [
+        "docs"
+      ],
+      "related": [
+        "issues/56.md",
+        "issues/57.md"
+      ]
+    },
+    {
+      "path": ".agent-context/proposals/sdk/README.md",
+      "purpose": "Предложение единого семейства SDK Python/Rust: состав и документы.",
+      "subsystems": [
+        "sdk",
+        "proposal"
+      ],
+      "keywords": [
+        "SDK",
+        "Python",
+        "Rust",
+        "contract"
+      ],
+      "source_paths": [
+        "packages/python-sdk"
+      ],
+      "related": [
+        "proposals/sdk/common-contract.md"
+      ]
+    },
+    {
+      "path": ".agent-context/proposals/ai-mode/README.md",
+      "purpose": "Предложение AI-friendly Markdown Mode: назначение и документы.",
+      "subsystems": [
+        "ai-mode",
+        "proposal"
+      ],
+      "keywords": [
+        "Markdown",
+        "llms.txt",
+        "content negotiation"
+      ],
+      "source_paths": [
+        "frontend/public/llms.txt",
+        "backend/app/legal.py"
+      ],
+      "related": [
+        "proposals/ai-mode/http-contract.md"
+      ]
     }
-  },
-  "issue_reports": {
-    "directory": "issues/",
-    "index": "issues/README.md",
-    "existing_rechecked": [45, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61],
-    "created": [
-      {"number": 62, "title": "admin_mfa_enrollment сессия выпускает OIDC-коды", "report": "issues/62.md"},
-      {"number": 63, "title": "Scope не нормализуется", "report": "issues/63.md"},
-      {"number": 64, "title": "Discovery acr_values и response_mode", "report": "issues/64.md"},
-      {"number": 65, "title": "Ложный успех email verification", "report": "issues/65.md"},
-      {"number": 66, "title": "SDK: общий контракт", "report": "issues/66.md"},
-      {"number": 67, "title": "SDK: Python", "report": "issues/67.md"},
-      {"number": 68, "title": "SDK: Rust", "report": "issues/68.md"},
-      {"number": 69, "title": "SDK: тесты совместимости", "report": "issues/69.md"},
-      {"number": 70, "title": "AI-friendly Markdown Mode", "report": "issues/70.md"}
-    ],
-    "closed_previous_security": [15, 16, 17, 18, 19, 20]
-  },
-  "keywords": ["oidc", "oauth2", "pkce", "jwt", "jwks", "rs256", "mfa", "totp", "passkey", "webauthn", "recovery-codes", "session-assurance", "step-up", "rbac", "fastapi", "react", "postgresql", "alembic", "python-sdk", "rust-sdk", "ai-mode", "markdown", "llms-txt", "security-audit", "agent-context"],
+  ],
   "source_paths": {
     "backend": "backend/app",
     "migrations": "backend/alembic/versions",
@@ -104,26 +745,527 @@
     "tests": "tests",
     "deploy": "deploy",
     "workflows": ".github/workflows",
-    "docs": "docs"
+    "docs": "docs",
+    "agent_context": ".agent-context"
   },
-  "dependencies": {
-    "architecture.md": ["backend.md", "frontend.md", "database.md", "oauth-oidc.md", "security.md", "deployment.md"],
-    "oauth-oidc.md": ["tokens.md", "sessions.md", "step-up.md"],
-    "mfa.md": ["webauthn.md", "sessions.md", "tokens.md"],
-    "security.md": ["audits/security-review.md", "issues/README.md"],
-    "proposals/sdk/README.md": ["common-contract.md", "python-sdk.md", "rust-sdk.md", "security-model.md", "compatibility-testing.md", "distribution.md", "migration-plan.md"],
-    "proposals/ai-mode/README.md": ["route-classification.md", "architecture-options.md", "http-contract.md", "security-model.md", "performance.md", "acceptance-plan.md"],
-    "issue-dependencies.md": ["issues/README.md", "proposals/sdk/README.md", "proposals/ai-mode/README.md"]
+  "issue_reports": {
+    "45": {
+      "report": ".agent-context/issues/45.md",
+      "group": "ui-maintenance",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/45#issuecomment-7756860951"
+    },
+    "47": {
+      "report": ".agent-context/issues/47.md",
+      "group": "sessions",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/47#issuecomment-7756861594"
+    },
+    "48": {
+      "report": ".agent-context/issues/48.md",
+      "group": "frontend-session",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/48#issuecomment-7756862208"
+    },
+    "49": {
+      "report": ".agent-context/issues/49.md",
+      "group": "error-handling",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/49#issuecomment-7756862833"
+    },
+    "50": {
+      "report": ".agent-context/issues/50.md",
+      "group": "identity-normalization",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/50#issuecomment-7756863482"
+    },
+    "51": {
+      "report": ".agent-context/issues/51.md",
+      "group": "input-validation",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/51#issuecomment-7756864131"
+    },
+    "52": {
+      "report": ".agent-context/issues/52.md",
+      "group": "audit",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/52#issuecomment-7756864786"
+    },
+    "53": {
+      "report": ".agent-context/issues/53.md",
+      "group": "observability",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/53#issuecomment-7756865393"
+    },
+    "54": {
+      "report": ".agent-context/issues/54.md",
+      "group": "token-transaction",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/54#issuecomment-7756866007"
+    },
+    "55": {
+      "report": ".agent-context/issues/55.md",
+      "group": "admin-api",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/55#issuecomment-7756866576"
+    },
+    "56": {
+      "report": ".agent-context/issues/56.md",
+      "group": "documentation",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/56#issuecomment-7756867264"
+    },
+    "57": {
+      "report": ".agent-context/issues/57.md",
+      "group": "documentation",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/57#issuecomment-7756867884"
+    },
+    "58": {
+      "report": ".agent-context/issues/58.md",
+      "group": "frontend-assurance",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/58#issuecomment-7756868449"
+    },
+    "59": {
+      "report": ".agent-context/issues/59.md",
+      "group": "frontend-step-up",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/59#issuecomment-7756869072"
+    },
+    "60": {
+      "report": ".agent-context/issues/60.md",
+      "group": "frontend-registration",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/60#issuecomment-7756869642"
+    },
+    "61": {
+      "report": ".agent-context/issues/61.md",
+      "group": "audit",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/61#issuecomment-7756870196"
+    },
+    "62": {
+      "report": ".agent-context/issues/62.md",
+      "group": "session-purpose",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/62#issuecomment-7757818503"
+    },
+    "63": {
+      "report": ".agent-context/issues/63.md",
+      "group": "oidc-protocol",
+      "issue_url": "https://github.com/alxprgstech/sso/issues/63"
+    },
+    "64": {
+      "report": ".agent-context/issues/64.md",
+      "group": "oidc-discovery",
+      "issue_url": "https://github.com/alxprgstech/sso/issues/64"
+    },
+    "65": {
+      "report": ".agent-context/issues/65.md",
+      "group": "email-delivery",
+      "issue_url": "https://github.com/alxprgstech/sso/issues/65"
+    },
+    "66": {
+      "report": ".agent-context/issues/66.md",
+      "group": "sdk-contract",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/66#issuecomment-7757819067"
+    },
+    "67": {
+      "report": ".agent-context/issues/67.md",
+      "group": "sdk-python",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/67#issuecomment-7757819670"
+    },
+    "68": {
+      "report": ".agent-context/issues/68.md",
+      "group": "sdk-rust",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/68#issuecomment-7757820282"
+    },
+    "69": {
+      "report": ".agent-context/issues/69.md",
+      "group": "sdk-compatibility",
+      "issue_url": "https://github.com/alxprgstech/sso/issues/69"
+    },
+    "70": {
+      "report": ".agent-context/issues/70.md",
+      "group": "ai-mode",
+      "comment_url": "https://github.com/alxprgstech/sso/issues/70#issuecomment-7757820854"
+    }
   },
-  "staleness": {
-    "policy": "Документ актуален, пока затронутые source_files не менялись после source_revision.",
-    "recheck_command": "git merge-base --is-ancestor 1e2a216cfcdc44cbb232dd5ca7ca4c9de33ebd5f HEAD && git log --oneline 1e2a216cfcdc44cbb232dd5ca7ca4c9de33ebd5f..HEAD -- <files>",
-    "version_source": "VERSION"
+  "selection_hints": {
+    "backend_task": [
+      "issues/<N>.md",
+      "backend.md",
+      "database.md",
+      "testing.md"
+    ],
+    "oauth_oidc_task": [
+      "issues/<N>.md",
+      "oauth-oidc.md",
+      "tokens.md",
+      "sessions.md",
+      "security.md"
+    ],
+    "mfa_webauthn_task": [
+      "issues/<N>.md",
+      "mfa.md",
+      "webauthn.md",
+      "sessions.md"
+    ],
+    "step_up_task": [
+      "issues/<N>.md",
+      "step-up.md",
+      "tokens.md"
+    ],
+    "admin_rbac_task": [
+      "issues/<N>.md",
+      "authorization.md",
+      "sessions.md"
+    ],
+    "frontend_task": [
+      "issues/<N>.md",
+      "frontend.md",
+      "api.md",
+      "conventions.md"
+    ],
+    "privacy_audit_task": [
+      "issues/<N>.md",
+      "privacy.md",
+      "audit-logging.md",
+      "database.md"
+    ],
+    "security_task": [
+      "issues/<N>.md",
+      "security.md",
+      "audits/security-review.md",
+      "oauth-oidc.md"
+    ],
+    "ci_delivery_task": [
+      "issues/<N>.md",
+      "ci-cd.md",
+      "deployment.md",
+      "recovery.md"
+    ],
+    "sdk_task": [
+      "issues/<N>.md",
+      "proposals/sdk/README.md",
+      "proposals/sdk/common-contract.md",
+      "security.md"
+    ],
+    "ai_mode_task": [
+      "issues/<N>.md",
+      "proposals/ai-mode/README.md",
+      "proposals/ai-mode/http-contract.md",
+      "proposals/ai-mode/security-model.md"
+    ],
+    "new_feature": [
+      "issues/<N>.md",
+      "architecture.md",
+      "backend.md",
+      "frontend.md",
+      "database.md"
+    ]
   },
-  "constraints": {
-    "secrets_included": false,
-    "production_data_included": false,
-    "exploit_details_included": false,
-    "audit_scope": "static analysis on the pinned revision; no runtime reproduction in this session"
-  }
+  "extensions": {
+    "repository_url": "https://github.com/alxprgstech/sso",
+    "product_version": "0.3.0",
+    "migration_head": "0016_session_assurance",
+    "purpose": "Долговременная техническая память AI-агентов по ALXPRGS SSO: архитектура, аудит, Issues, SDK и AI Mode.",
+    "how_to_use": {
+      "start": ".agent-context/README.md",
+      "find_by_issue": ".agent-context/issues/<number>.md",
+      "check_freshness": "Сравнить source_revision с текущим HEAD и source_paths затронутых документов",
+      "do_not_load_everything": true
+    },
+    "keywords": [
+      "oidc",
+      "oauth2",
+      "pkce",
+      "jwt",
+      "jwks",
+      "rs256",
+      "mfa",
+      "totp",
+      "passkey",
+      "webauthn",
+      "recovery-codes",
+      "session-assurance",
+      "step-up",
+      "rbac",
+      "fastapi",
+      "react",
+      "postgresql",
+      "alembic",
+      "python-sdk",
+      "rust-sdk",
+      "ai-mode",
+      "markdown",
+      "llms-txt",
+      "security-audit",
+      "agent-context"
+    ],
+    "subsystems": [
+      {
+        "id": "oauth-oidc",
+        "title": "OAuth 2.0 / OIDC Provider",
+        "doc": "oauth-oidc.md",
+        "source": [
+          "backend/app/api/oidc.py",
+          "backend/app/services/oidc_service.py"
+        ]
+      },
+      {
+        "id": "tokens",
+        "title": "JWT и выпуск токенов",
+        "doc": "tokens.md",
+        "source": [
+          "backend/app/core/security.py",
+          "backend/app/core/token_profiles.py",
+          "backend/app/services/oidc_service.py"
+        ]
+      },
+      {
+        "id": "sessions",
+        "title": "Browser-сессии SSO",
+        "doc": "sessions.md",
+        "source": [
+          "backend/app/api/deps.py",
+          "backend/app/services/auth_service.py",
+          "backend/app/models/session.py"
+        ]
+      },
+      {
+        "id": "authentication",
+        "title": "Пароль, регистрация, email",
+        "doc": "authentication.md",
+        "source": [
+          "backend/app/services/auth_service.py",
+          "backend/app/services/registration_service.py",
+          "backend/app/services/mfa_service.py"
+        ]
+      },
+      {
+        "id": "mfa",
+        "title": "TOTP, recovery codes, assurance",
+        "doc": "mfa.md",
+        "source": [
+          "backend/app/services/totp_service.py",
+          "backend/app/services/recovery_codes_service.py",
+          "backend/app/services/session_assurance.py"
+        ]
+      },
+      {
+        "id": "webauthn",
+        "title": "Passkey / WebAuthn",
+        "doc": "webauthn.md",
+        "source": [
+          "backend/app/services/mfa_service.py",
+          "backend/app/services/webauthn_assertion.py"
+        ]
+      },
+      {
+        "id": "step-up",
+        "title": "External transaction step-up",
+        "doc": "step-up.md",
+        "source": [
+          "backend/app/services/step_up_service.py",
+          "backend/app/services/step_up_policy.py",
+          "backend/app/api/step_up.py"
+        ]
+      },
+      {
+        "id": "authorization",
+        "title": "RBAC и административный доступ",
+        "doc": "authorization.md",
+        "source": [
+          "backend/app/core/rbac.py",
+          "backend/app/api/admin.py",
+          "backend/app/services/admin_service.py"
+        ]
+      },
+      {
+        "id": "privacy",
+        "title": "Согласия, удаление, хранение",
+        "doc": "privacy.md",
+        "source": [
+          "backend/app/services/privacy_service.py",
+          "backend/app/api/privacy.py",
+          "backend/app/legal.py"
+        ]
+      },
+      {
+        "id": "audit",
+        "title": "Аудит и логи",
+        "doc": "audit-logging.md",
+        "source": [
+          "backend/app/services/audit_service.py",
+          "backend/app/services/denied_audit.py",
+          "backend/app/logging_config.py"
+        ]
+      },
+      {
+        "id": "frontend",
+        "title": "React SPA",
+        "doc": "frontend.md",
+        "source": [
+          "frontend/src/App.tsx",
+          "frontend/src/api/client.ts",
+          "frontend/src/routing/gates.ts"
+        ]
+      },
+      {
+        "id": "sdk",
+        "title": "Python SDK",
+        "doc": "integrations.md",
+        "source": [
+          "packages/python-sdk/alxprgs_sso"
+        ]
+      },
+      {
+        "id": "testing",
+        "title": "Тестовый стенд",
+        "doc": "testing.md",
+        "source": [
+          "tests",
+          "frontend/e2e"
+        ]
+      },
+      {
+        "id": "ci-cd",
+        "title": "CI/CD",
+        "doc": "ci-cd.md",
+        "source": [
+          ".github/workflows"
+        ]
+      },
+      {
+        "id": "deployment",
+        "title": "Docker/EC2",
+        "doc": "deployment.md",
+        "source": [
+          "docker-compose.yml",
+          "deploy/ec2"
+        ]
+      }
+    ],
+    "proposals": {
+      "sdk": {
+        "path": "proposals/sdk/",
+        "documents": [
+          "README.md",
+          "current-integrations.md",
+          "common-contract.md",
+          "python-sdk.md",
+          "rust-sdk.md",
+          "security-model.md",
+          "compatibility-testing.md",
+          "distribution.md",
+          "migration-plan.md"
+        ],
+        "issues": [
+          66,
+          67,
+          68,
+          69
+        ],
+        "contract_version": "vectors-v1 (proposed)"
+      },
+      "ai-mode": {
+        "path": "proposals/ai-mode/",
+        "documents": [
+          "README.md",
+          "route-classification.md",
+          "architecture-options.md",
+          "http-contract.md",
+          "security-model.md",
+          "performance.md",
+          "acceptance-plan.md"
+        ],
+        "issues": [
+          70
+        ]
+      }
+    },
+    "dependencies": {
+      "architecture.md": [
+        "backend.md",
+        "frontend.md",
+        "database.md",
+        "oauth-oidc.md",
+        "security.md",
+        "deployment.md"
+      ],
+      "oauth-oidc.md": [
+        "tokens.md",
+        "sessions.md",
+        "step-up.md"
+      ],
+      "mfa.md": [
+        "webauthn.md",
+        "sessions.md",
+        "tokens.md"
+      ],
+      "security.md": [
+        "audits/security-review.md",
+        "issues/README.md"
+      ],
+      "proposals/sdk/README.md": [
+        "common-contract.md",
+        "python-sdk.md",
+        "rust-sdk.md",
+        "security-model.md",
+        "compatibility-testing.md",
+        "distribution.md",
+        "migration-plan.md"
+      ],
+      "proposals/ai-mode/README.md": [
+        "route-classification.md",
+        "architecture-options.md",
+        "http-contract.md",
+        "security-model.md",
+        "performance.md",
+        "acceptance-plan.md"
+      ],
+      "issue-dependencies.md": [
+        "issues/README.md",
+        "proposals/sdk/README.md",
+        "proposals/ai-mode/README.md"
+      ]
+    },
+    "staleness": {
+      "policy": "Документ актуален, пока затронутые source_paths не менялись после source_revision.",
+      "recheck_command": "git merge-base --is-ancestor 1e2a216cfcdc44cbb232dd5ca7ca4c9de33ebd5f HEAD && git log --oneline 1e2a216cfcdc44cbb232dd5ca7ca4c9de33ebd5f..HEAD -- <files>",
+      "version_source": "VERSION"
+    },
+    "constraints": {
+      "secrets_included": false,
+      "production_data_included": false,
+      "exploit_details_included": false,
+      "audit_scope": "static analysis on the pinned revision; runtime reproduction not performed in the audit session"
+    },
+    "sdk_consumers": {
+      "mp-ryazanskiy": {
+        "state": "uses vendored alxprgs_sso-0.3.0 wheel",
+        "confidence": "confirmed from README/manifest"
+      },
+      "ctl": {
+        "state": "operator tooling, not an OIDC consumer",
+        "confidence": "confirmed from README"
+      },
+      "code-agent": {
+        "state": "integration not confirmed; recommendations preliminary",
+        "confidence": "unverified"
+      }
+    }
+  },
+  "issues_analyzed": [
+    45,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70
+  ]
 }

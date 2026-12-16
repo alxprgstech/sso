@@ -41,6 +41,14 @@
 | Версии, CI, release, CD | §5 «Версии, CI, релизы и CD»; [релизы](docs/releases.md), [EC2](docs/ec2-deployment.md) по задаче |
 | Документация и исследования | §5 «Содержание документов»; [профиль стандартов](docs/standards-profile.md) для структуры документов |
 
+## Контекст для агентов (.agent-context)
+
+- Точка входа: [.agent-context/README.md](.agent-context/README.md). Машиночитаемый выбор документов: [.agent-context/manifest.json](.agent-context/manifest.json) (`documents`, `selection_hints`, `issue_reports`).
+- По конкретному Issue открой `.agent-context/issues/<номер>.md`, затем 1–2 документа подсистемы по `selection_hints`; всю базу не загружай.
+- Проверяй актуальность по `source_revision` (Git SHA) и `source_paths`/`source_files` выбранных документов: если связанные файлы не менялись после указанной ревизии, контекст актуален; иначе перепроверь только затронутые компоненты.
+- Возобновление и обновление контекста: [.agent-context/agent-workflow.md](.agent-context/agent-workflow.md).
+- Общая схема manifest описана в [.agent-context/manifest-schema.md](.agent-context/manifest-schema.md): общие поля не меняй без повышения `schema_version`, проектное храни в `extensions`.
+
 ## Pull request
 
 Заголовок и описание PR пиши на русском; технические имена, команды и общепринятые термины сохраняй. Указывай только полезные для ревью сведения: проблему, итоговое изменение, фактические проверки и существенные ограничения. Подробности оформления — [правила PR](docs/agent-policies.md#правила-pull-request).

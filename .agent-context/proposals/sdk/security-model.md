@@ -65,6 +65,32 @@ SDK **не** доверяет: `alg` из заголовка без allowlist, `
 | Неизвестный `kid` | Один force-refresh (с backoff), затем отказ |
 | `nonce` не совпал | `InvalidTokenError` |
 
+## Обязательные проверки (не отключаются конфигурацией)
+
+| Проверка | Где |
+| --- | --- |
+| RS256 в allowlist, сверка `alg` заголовка | Все проверки токенов |
+| `iss` == настроенный issuer (не transport URL) | Все проверки токенов |
+| `aud` == ожидаемая аудитория (явный аргумент) | Access и ID token |
+| `exp`/`nbf`/`iat`, ограниченный skew | Все проверки |
+| `token_use` соответствует профилю | Все проверки |
+| `nonce` (constant-time) | ID token, если ожидается |
+| JWKS: RSA, `use=sig`, `alg=RS256`, ≥2048, уникальные kid | Загрузка JWKS |
+| Bounded ответов (JWKS ≤64 KiB, токен ≤16 KiB) | HTTP-слой |
+| TLS verification | HTTP-слой |
+| `state` | Callback |
+| PKCE S256 | Code flow |
+
+Конфигурацией управляются только: таймауты, TTL кэша, допустимый skew (в пределах), proxy (явно), transport profile (только local loopback).
+
+## Жизненный цикл HTTP-клиента
+
+Один переиспользуемый клиент на экземпляр SDK; закрытие — ответственность приложения (`aclose`/`async with` в Python, Drop в Rust). Подробности: [common-contract.md §13](common-contract.md).
+
+## Ответственность
+
+Разделение SDK/приложение: [common-contract.md §12](common-contract.md). SDK предоставляет проверенные факты (`amr`, `acr`, роли, scope), но не решает бизнес-авторизацию и не хранит RP-сессии.
+
 ## Остаточные риски (вне SDK)
 
 - Автономный JWT действителен до `exp` (≤300 с в SSO) даже после отзыва.

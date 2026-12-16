@@ -42,7 +42,7 @@
     "agent_context_existed": false,
     "llms_txt_exists": "frontend/public/llms.txt"
   },
-  "current_stage": "stage-13-owner-report",
+  "current_stage": "follow-up-pr-71-refinement",
   "completed": [
     "stage-0-baseline",
     "stage-1-architecture",
@@ -56,7 +56,8 @@
     "stage-9-dependency-map",
     "stage-10-context-refresh-workflow",
     "stage-11-final-cross-check (static)",
-    "stage-12-publication"
+    "stage-12-publication",
+    "follow-up-pr-71-refinement"
   ],
   "in_progress": [],
   "pending": [
@@ -240,6 +241,31 @@
       "number": 71,
       "url": "https://github.com/alxprgstech/sso/pull/71",
       "branch": "agent/comprehensive-sso-context-audit"
+    },
+    {
+      "type": "issue-comment",
+      "issue": 62,
+      "url": "https://github.com/alxprgstech/sso/issues/62#issuecomment-7757818503"
+    },
+    {
+      "type": "issue-comment",
+      "issue": 66,
+      "url": "https://github.com/alxprgstech/sso/issues/66#issuecomment-7757819067"
+    },
+    {
+      "type": "issue-comment",
+      "issue": 67,
+      "url": "https://github.com/alxprgstech/sso/issues/67#issuecomment-7757819670"
+    },
+    {
+      "type": "issue-comment",
+      "issue": 68,
+      "url": "https://github.com/alxprgstech/sso/issues/68#issuecomment-7757820282"
+    },
+    {
+      "type": "issue-comment",
+      "issue": 70,
+      "url": "https://github.com/alxprgstech/sso/issues/70#issuecomment-7757820854"
     }
   ],
   "checks": {
@@ -255,5 +281,41 @@
   "blockers": [
     "Python/FastAPI/PostgreSQL зависимости в локальном окружении не установлены; PostgreSQL-стенд не поднят. Runtime-воспроизведение Issues и запуск pytest невозможны. Выполнены статический анализ и compileall."
   ],
-  "next_action": "Deliver final report to owner; no merge/deploy performed."
+  "next_action": "Push signed refinement commit to PR #71 and report readiness.",
+  "follow_ups": [
+    {
+      "id": "pr-71-refinement",
+      "date": "2026-12-16",
+      "pr": "https://github.com/alxprgstech/sso/pull/71",
+      "source_revision": "1e2a216cfcdc44cbb232dd5ca7ca4c9de33ebd5f",
+      "changes": [
+        "AGENTS.md: компактная инструкция по .agent-context, manifest и agent-workflow",
+        "manifest.json: приведён к общей схеме ALXPRGS (сверено с manifest MP Ryazanskiy PR #195), проектные данные в extensions",
+        "manifest-schema.md: версионированная схема и правила совместимости",
+        "SDK: совместимость с 0.3.0, перечень major-изменений, deprecation, обязательные проверки, issuer vs transport, единая валидация, ответственность, HTTP client lifecycle, drift prevention",
+        "distribution: crates.io Trusted Publishing через OIDC подтверждён официальной документацией; PyPI trusted publishing уточнён",
+        "AI Mode: Vary на обоих представлениях, ai_mode как часть URL-ключа, ETag per representation, Accept q-values/wildcard/q=0, HEAD и условные запросы, согласованность с nginx/SPA/maintenance",
+        "issue-dependencies: добавлен #65, перепроверен приоритет #62, разделены блокирующие/рекомендуемые/пересекающиеся/независимые"
+      ],
+      "comments_published": {
+        "62": "https://github.com/alxprgstech/sso/issues/62#issuecomment-7757818503",
+        "66": "https://github.com/alxprgstech/sso/issues/66#issuecomment-7757819067",
+        "67": "https://github.com/alxprgstech/sso/issues/67#issuecomment-7757819670",
+        "68": "https://github.com/alxprgstech/sso/issues/68#issuecomment-7757820282",
+        "70": "https://github.com/alxprgstech/sso/issues/70#issuecomment-7757820854"
+      },
+      "consumer_research": {
+        "mp-ryazanskiy": "README/manifest: вход только через SSO, вендоренный wheel alxprgs_sso-0.3.0",
+        "ctl": "README: общий операторский core, не OIDC-клиент",
+        "code-agent": "README-заглушка; интеграция не подтверждена, рекомендации предварительные"
+      },
+      "checks": {
+        "manifest_json": "PASS",
+        "manifest_paths_exist": "PASS",
+        "relative_markdown_links": "PASS (после правок)",
+        "secret_pattern_scan": "PASS",
+        "pytest": "NOT RUN"
+      }
+    }
+  ]
 }

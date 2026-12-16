@@ -53,15 +53,18 @@
 
 ### Python (PyPI)
 
-- Trusted Publishing через GitHub OIDC: workflow `id-token: write`, `environment: pypi`, без долгоживущего API-токена.
+- Trusted Publishing через GitHub OIDC (проверено по официальной документации PyPI 2026-12-16): workflow `id-token: write`, `environment: pypi`, без долгоживущего API-токена. PyPI выпускает краткоживущий (15 минут) project-scoped токен.
 - Сборка из чистого checkout, проверка `twine check`, hash-листинг, `pip install` в чистой среде.
 - PEP 740 attestations (если поддержит индекс) для provenance.
 - Только тег `vX.Y.Z` в защищённой ветке, ручное подтверждение environment.
+- Первичная публикация имени — отдельная ручная операция владельца; в этой сессии не выполняется.
 
 ### Rust (crates.io)
 
-- crates.io не поддерживает OIDC trusted publishing (проверить актуальность перед реализацией): API-токен в защищённом environment с ограниченным scope и ротацией.
-- `cargo publish --dry-run`, `cargo semver-checks`, `cargo deny`, проверка `Cargo.toml.include` (не публиковать лишние файлы).
+- crates.io поддерживает Trusted Publishing через OIDC (проверено по официальной документации 2026-12-16): workflow GitHub Actions с `permissions: id-token: write` и шагом `rust-lang/crates-io-auth-action` получает краткоживущий токен (30 минут), `cargo publish` использует его через `CARGO_REGISTRY_TOKEN`.
+- Настройка доверенного издателя выполняется в crates.io: owner, repository, workflow filename, опционально environment. Первая публикация crate требует ручного API-токена; дальше — OIDC.
+- Защищённый GitHub Environment (`release`) с обязательным review, ограничением ветки/тега.
+- `cargo publish --dry-run`, `cargo semver-checks`, `cargo deny`, проверка `Cargo.toml.include` до публикации.
 - Проверка checksum `cargo package` до публикации.
 
 ### Общее

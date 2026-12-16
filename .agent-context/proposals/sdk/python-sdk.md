@@ -114,6 +114,49 @@ async def admin(user: UserClaims = Depends(security.require_role("admin"))) -> d
 - Интеграция: реальный SSO в Docker (отдельный job), не в unit.
 - Без сети: httpx MockTransport.
 
+## Совместимость с существующим API 0.3.0
+
+Публичная поверхность 0.3.0 (сохраняется полностью в 0.x):
+
+- `alxprgs_sso`: `SSOClient`, `UserClaims`, `TokenResponse`, `WebSessionInfo`, `StepUpPlan`, `StepUpRequest`, `StepUpProof`, `StepUpProofClaims`, исключения `SSOError`, `ConfigurationError`, `InvalidTokenError`, `TokenExpiredError`, `InsufficientPermissionsError`, `StepUp*`, `__version__`.
+- `SSOClient`: конструктор (`server_url`, `client_id`, `client_secret`, `jwks_cache_ttl_seconds`, `verify_ssl`, `expected_issuer`, `expected_audience`, `max_stale_seconds`, `transport_profile`) и методы `get_jwks`, `get_jwks_async`, `verify_access_token`, `start_authorization`, `generate_authorization_url`, `verify_id_token`, `handle_web_callback`, `create_logout_url`, `exchange_code_for_tokens`, `refresh_token`, `revoke_token`, `create_step_up_request`, `build_step_up_url`, `consume_step_up_proof`.
+- `alxprgs_sso.fastapi`: `http_bearer`, `SSOFastAPISecurity.get_current_user`, `require_role`, `require_scope`.
+
+Добавлять можно: `SSOConfig`, async-варианты, discovery, `FlowStore`, `aclose`, новые модели. Нельзя менять сигнатуры и семантику существующих без следующего major.
+
+## Изменения, требующие major-версии
+
+1. Удаление/переименование любого экспортируемого символа.
+2. Несовместимое изменение сигнатуры (включая обязательный новый параметр без default).
+3. Превращение `verify_access_token` в обязательный `audience`-параметр без default (рекомендуется сделать в 1.0; до этого — default `client_id` с предупреждением в документации).
+4. Изменение иерархии исключений или имён классов.
+5. Изменение семантики `transport_profile`/`verify_ssl`/`server_url`.
+6. Изменение полей моделей (`UserClaims`, `TokenResponse`, `StepUp*`) несовместимым образом.
+7. Смена sync-API на async без сохранения sync-обёртки.
+8. Удаление поддержки Python 3.11.
+9. Переименование FastAPI-зависимостей.
+
+Изменения поведения, закрывающие уязвимость (например, отказ от небезопасного fallback issuer), могут выйти в patch/minor с advisories и явной миграционной заметкой; сохранение небезопасного поведения ради совместимости запрещено.
+
+## Политика deprecation
+
+- В 0.x: `DeprecationWarning` + docstring `.. deprecated::` + запись в CHANGELOG.
+- Минимум один minor-релиз до удаления; удаление — только в 1.0.0 или следующем major.
+- Никогда не deprecated проверку безопасности: она исправляется сразу (с advisories).
+- Для Rust: `#[deprecated(since = "...", note = "...")]`.
+- Документация: таблица «символ → замена → версия удаления».
+- Запрещено «deprecated», но оставленное небезопасным поведением по умолчанию.
+
+## HTTP-клиент
+
+- `SSOClient` не создаёт новый `httpx.AsyncClient` на каждый вызов.
+- `aclose()`/`async with` обязательны; sync-фасад закрывает свой `httpx.Client`.
+- В `handle_web_callback` запрещены блокирующие сетевые вызовы: только async (`verify_*_async`).
+
+## Обязательные проверки безопасности
+
+Не отключаются конфигурацией: RS256 allowlist, issuer, audience, exp/nbf/iat с ограниченным skew, `token_use`, nonce для ID token, state в callback, PKCE S256, TLS verify, bounded JWKS/токены. Настраиваются только таймауты, TTL кэша, proxy (явно), skew в допустимых границах.
+
 ## Открытые вопросы
 
 1. Нужен ли sync-фасад в первой версии?

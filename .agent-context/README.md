@@ -27,6 +27,7 @@
 | SDK и AI Mode | [proposals/sdk/README.md](proposals/sdk/README.md), [proposals/ai-mode/README.md](proposals/ai-mode/README.md) |
 | Конкретный Issue | [issues/README.md](issues/README.md) → `issues/<номер>.md` |
 | Аудиты | [audits/README.md](audits/README.md) |
+| Схема manifest для агента | [manifest-schema.md](manifest-schema.md) |
 
 ## Для конкретного Issue
 
@@ -58,10 +59,20 @@
 7. Fail-closed при недоступности БД/внешних зависимостей.
 8. Тесты и защита не ослабляются ради зелёного результата.
 
+## Машиночитаемый выбор контекста
+
+`manifest.json` следует общей схеме ALXPRGS (см. [manifest-schema.md](manifest-schema.md), совместимо с manifest MP Ryazanskiy):
+
+- `documents[]` — документ, назначение, подсистемы, ключевые слова и исходные пути;
+- `selection_hints` — готовые наборы документов для типовых задач (`backend_task`, `oauth_oidc_task`, `sdk_task`, `ai_mode_task`, ...); пути относительно `.agent-context/`;
+- `issue_reports` — номер Issue → отчёт, группа и ссылка на опубликованный комментарий;
+- `source_revision`/`audit_date`/`state_file`/`entrypoint`/`issue_index` — общие поля;
+- `extensions` — специфичные для SSO данные (версия продукта, head миграций, предложения, зависимости, ограничения).
+
 ## Как проверять актуальность контекста
 
 - SHA и даты в заголовке каждого документа.
-- `manifest.json.source_revision` и `manifest.json.staleness.recheck_command`.
+- `manifest.json.source_revision` и `manifest.json.extensions.staleness.recheck_command`.
 - `audit-state.json` — текущее состояние исследования.
 - ADR в `docs/adr/` могут отменять отдельные положения; код на актуальном SHA важнее контекста.
 
@@ -87,7 +98,7 @@ cd frontend && npm test
 
 ```
 .agent-context/
-├── README.md, manifest.json, audit-state.json
+├── README.md, manifest.json, manifest-schema.md, audit-state.json
 ├── architecture.md, repository-map.md, backend.md, frontend.md, database.md, api.md
 ├── oauth-oidc.md, tokens.md, sessions.md, authentication.md, authorization.md
 ├── mfa.md, webauthn.md, step-up.md, privacy.md, audit-logging.md
