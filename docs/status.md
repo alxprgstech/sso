@@ -2,6 +2,8 @@
 
 ## Точка продолжения
 
+- CTL-1-3-8-INTEGRATION-01 / CI-FILELOCK-01 — done локально: ветка `maintenance/ctl-1-3-8-integration` от `main` `ad327df` обновляет вендорный `ssoctl` до ctl 1.3.8 (delivery `000e979`, source `b64698a`, sha256 `899b7fed…`), документирует ALX-3/legacy EC2 layout/пути/token и обновляет inventory/тесты; `filelock` 4.2.1 → 4.7.0 с hashed lock, `.secrets.baseline` reviewed (`148 candidates; 0 new`). Проверки, ограничения и Draft PR со ссылкой на #44 — в [плане](plan.md) и [журнале](worklog.md); production, ALX-3 и deployment не изменялись.
+
 - CI-RECOVERY-01 — done локально: устранены CVE (`joserfc==1.8.0`, `pyasn1==0.6.5`, `react-router 7.18.7`, `cross-spawn 7.1.2`, Alpine `python:3.13.18-alpine3.24` / `nginx:1.30.8-alpine`), исправлен `ruff format` в отдельном commit, выровнен конечный `\n` в `logo-adaptive.svg` и `source-manifest.json`, актуализирован `.secrets.baseline`; детали проверок и ограничение Docker Desktop `containerd-snapshotter` для `check_ec2_runtime.py` — в [плане](plan.md) и [журнале](worklog.md). Ветка `new/fix-ci-deps-format-svg` готова к Draft PR без merge/deploy; следующий шаг — GitHub Actions CI и независимое review для verified transport `ctl #10`.
 
 - CD-ALX3-PULL-01 — in_progress. Ветка `new/alx3-pull-transport` сохраняет проверку и сборку SSO transport и добавляет режим публикации для ALX-3. Локально прошли 39 тестов CD и 14 подслучаев. Установка свежего пакета на ALX-3 и откат ожидают проверки.
