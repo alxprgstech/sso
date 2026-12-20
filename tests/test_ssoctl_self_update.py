@@ -45,7 +45,15 @@ REQUIRED_COMMANDS = (
     "admin-status",
     "deploy",
     "verify-backup",
+    "update",
     "self-update",
+    "version",
+    "logs",
+    "resources",
+    "doctor",
+    "check",
+    "restart",
+    "migration-recovery",
 )
 
 spec = importlib.util.spec_from_file_location("sso_ec2_operator", ENTRY)
@@ -91,7 +99,7 @@ def test_pin_is_a_full_committed_delivery_identity():
     assert re.fullmatch(r"[a-f0-9]{40}", PIN["ctl_source_commit"])
     assert re.fullmatch(r"[a-f0-9]{64}", PIN["sha256"])
     assert re.fullmatch(r"[a-f0-9]{64}", PIN["content_sha256"])
-    assert PIN["ctl_version"] == "1.0.0"
+    assert PIN["ctl_version"] == "1.3.8"
 
 
 def test_vendored_artifact_matches_the_pinned_digest():
@@ -232,7 +240,8 @@ def test_fixed_trusted_source_is_the_shared_delivery():
     assert ctl.GITHUB_OPERATOR == "dist/ssoctl"
     assert ctl.GITHUB_MANIFEST == "dist/ctl-manifest.json"
     assert (ctl.ROOT_UID, ctl.ROOT_GID) == (0, 0)
-    assert ctl.GITHUB_TOKEN.as_posix().startswith("/etc/alxprgs-sso/")
+    assert ctl.GITHUB_TOKEN.as_posix() == "/etc/alxprgs/sso-github-read.token"
+    assert ctl.LEGACY_TOKEN.as_posix() == "/etc/alxprgs-sso/github-read.token"
     assert ctl.MAX_OPERATOR_BYTES >= len(SOURCE)
 
 
@@ -288,3 +297,110 @@ def test_container_check_can_import_the_entry_point():
     dockerfile = (DEPLOY / "check.Dockerfile").read_text(encoding="utf-8")
     assert "COPY deploy/ec2 /check/ec2" in dockerfile
     assert (DEPLOY / "operator" / "ssoctl.py").is_file()
+
+
+def test_alx3_and_legacy_ec2_command_matrix_matches_the_delivered_operator():
+    alx3_supported = {
+        "status",
+        "renew",
+        "update",
+        "self-update",
+        "version",
+        "logs",
+        "resources",
+        "doctor",
+        "check",
+        "backup",
+        "verify-backup",
+        "maintenance",
+        "resume",
+        "restart",
+        "migration-recovery",
+        "admin-status",
+        "mfa-status",
+    }
+    ec2_only = {"configure", "test-alert", "admin", "enable-mfa", "recover-admin", "deploy"}
+    alx3_only = {"version", "logs", "resources", "doctor", "check", "restart", "migration-recovery"}
+    assert set(ctl.ALX3_SUPPORTED) == alx3_supported
+    assert ctl.EC2_ONLY_COMMANDS == frozenset(ec2_only)
+    assert ctl.ALX3_ONLY_COMMANDS == frozenset(alx3_only)
+    assert set(ctl.REQUIRED_COMMANDS) == alx3_supported | ec2_only
+
+
+def test_host_layout_selects_alx3_paths_only_by_marker(tmp_path, monkeypatch):
+    marker = tmp_path / "authority"
+    new_token = tmp_path / "alx3-github-read.token"
+    legacy_token = tmp_path / "legacy-github-read.token"
+    new_token.write_text("token", encoding="utf-8")
+    legacy_token.write_text("token", encoding="utf-8")
+    monkeypatch.setattr(ctl, "ALX3_AUTHORITY", marker)
+    monkeypatch.setattr(ctl, "GITHUB_TOKEN", new_token)
+    monkeypatch.setattr(ctl, "LEGACY_TOKEN", legacy_token)
+    monkeypatch.setattr(ctl, "ROOT", tmp_path / "opt")
+    monkeypatch.setattr(ctl, "STATE", tmp_path / "state")
+    monkeypatch.setattr(ctl, "ALX3_OPERATOR_STATE", tmp_path / "alx3-state")
+
+    assert ctl.layout() is ctl._layout.Layout.EC2
+    assert ctl.operator_path() == tmp_path / "opt" / "tools" / "ssoctl.py"
+    assert ctl.operator_state() == tmp_path / "state"
+    assert ctl._token_path() == new_token
+
+    marker.write_text("owner", encoding="utf-8")
+    assert ctl.layout() is ctl._layout.Layout.ALX3
+    assert ctl.operator_path() == ctl.ALX3_OPERATOR_PATH
+    assert ctl.operator_state() == tmp_path / "alx3-state"
+    assert ctl._token_path() == new_token
+
+
+def test_legacy_token_path_remains_supported_without_alx3_token(tmp_path, monkeypatch):
+    new_token = tmp_path / "alx3-github-read.token"
+    legacy_token = tmp_path / "legacy-github-read.token"
+    legacy_token.write_text("token", encoding="utf-8")
+    monkeypatch.setattr(ctl, "GITHUB_TOKEN", new_token)
+    monkeypatch.setattr(ctl, "LEGACY_TOKEN", legacy_token)
+
+    assert ctl._token_path() == legacy_token
+    legacy_token.unlink()
+    assert ctl._token_path() == new_token
+
+
+def test_ec2_only_command_on_alx3_refuses_before_any_mutation(tmp_path, monkeypatch, capsys):
+    marker = tmp_path / "authority"
+    marker.write_text("owner", encoding="utf-8")
+    state = tmp_path / "state"
+    alx3_state = tmp_path / "alx3-state"
+    monkeypatch.setattr(ctl, "ALX3_AUTHORITY", marker)
+    monkeypatch.setattr(ctl, "STATE", state)
+    monkeypatch.setattr(ctl, "ALX3_OPERATOR_STATE", alx3_state)
+    monkeypatch.setattr(ctl.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(ctl, "locked", lambda: pytest.fail("operator lock must not be taken"))
+    monkeypatch.setattr(sys, "argv", ["ssoctl", "deploy", "bundle.tar.gz", "1", "a" * 40])
+    previous_umask = os.umask(0o022)
+    try:
+        assert ctl.main() == 1
+    finally:
+        os.umask(previous_umask)
+    error = capsys.readouterr().err
+    assert "ssoctl deploy manages the legacy AWS EC2 installation" in error
+    assert "nothing was changed" in error
+    assert not state.exists()
+    assert not alx3_state.exists()
+
+
+def test_alx3_only_command_on_legacy_ec2_refuses_before_any_mutation(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "state"
+    marker = tmp_path / "missing-authority"
+    monkeypatch.setattr(ctl, "ALX3_AUTHORITY", marker)
+    monkeypatch.setattr(ctl, "STATE", state)
+    monkeypatch.setattr(ctl.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(ctl, "locked", lambda: pytest.fail("operator lock must not be taken"))
+    monkeypatch.setattr(sys, "argv", ["ssoctl", "version"])
+    previous_umask = os.umask(0o022)
+    try:
+        assert ctl.main() == 1
+    finally:
+        os.umask(previous_umask)
+    error = capsys.readouterr().err
+    assert "ssoctl version is an ALX-3 command" in error
+    assert "nothing was changed" in error
+    assert not state.exists()

@@ -295,6 +295,34 @@ sudo ssoctl status       # применённое приложение + operato
 `--version` печатает версию оператора, target, delivery, ctl build source commit и
 content hash. Версия оператора — это `VERSION` из `ctl`, а не версия приложения.
 
+#### Совместимость ALX-3 и legacy EC2
+
+Оператор 1.3.8 определяет layout только по ownership-маркеру
+`/srv/alxprgs/sso/authority`; без маркера сохраняется legacy EC2. Пути и
+read-only token выбираются по layout:
+
+- legacy EC2: установленный оператор `/opt/alxprgs-sso/tools/ssoctl.py`,
+  состояние `/var/lib/alxprgs-sso`, backup оператора
+  `/var/lib/alxprgs-sso/operator-backups`, read-only token
+  `/etc/alxprgs-sso/github-read.token`;
+- ALX-3: установленный оператор `/usr/local/sbin/ssoctl`, состояние
+  `/var/lib/alxprgs-ctl/sso`, backup оператора
+  `/var/lib/alxprgs-ctl/sso/operator-backups`, предпочтительный token
+  `/etc/alxprgs/sso-github-read.token` (прежний `/etc/alxprgs-sso/github-read.token`
+  читается как fallback).
+
+На ALX-3 поддерживаются `status`, `version`, `logs`, `resources`, `doctor`,
+`check`, `backup`, `verify-backup`, `maintenance`, `resume`, `restart`,
+`admin-status`, `mfa-status`, `renew`, `update`, `update --force`,
+`migration-recovery` и `self-update`. EC2-only команды (`configure`, `deploy`,
+`admin`, `recover-admin`, `enable-mfa`, `test-alert`) отказывают на ALX-3 до
+блокировки и создания путей. На legacy EC2 ALX-3-only команды (`version`,
+`logs`, `resources`, `doctor`, `check`, `restart`, `migration-recovery`)
+отказывают без изменений. `update` обновляет приложение SSO (не оператор),
+`update --force` использует локальную сборку с journal/resume, а `self-update`
+обновляет только оператор. Матрица команд —
+[ctl docs/commands.md](https://github.com/alxprgstech/ctl/blob/000e979d989611f6ee9445090e23ec9ca8bb6952/docs/commands.md).
+
 ### Обновление установленного ssoctl
 
 Оператор и приложение обновляются независимо. `ssoctl self-update` не требует
@@ -305,13 +333,13 @@ content hash. Версия оператора — это `VERSION` из `ctl`, �
 `dist/ssoctl` и `dist/ctl-manifest.json` через `https://api.github.com`. Манифест и
 артефакт берутся из одного закреплённого commit; размер, SHA-256, Git blob identity и
 встроенный `CTL_PROVENANCE` артефакта должны совпасть. Полная цепочка доверия —
-[ctl trust model](https://github.com/alxprgstech/ctl/blob/93c85a48853b71f88380035058838620ee456ab9/docs/trust-model.md).
+[ctl trust model](https://github.com/alxprgstech/ctl/blob/000e979d989611f6ee9445090e23ec9ca8bb6952/docs/trust-model.md).
 
 #### Первый переход (один раз, вручную)
 
 Установленная версия может не содержать self-update, поэтому первый файл заменяется
 вручную; после этого доступны обе формы команды. Точный порядок для обеих ситуаций —
-[ctl migration](https://github.com/alxprgstech/ctl/blob/93c85a48853b71f88380035058838620ee456ab9/docs/migration.md).
+[ctl migration](https://github.com/alxprgstech/ctl/blob/000e979d989611f6ee9445090e23ec9ca8bb6952/docs/migration.md).
 
 1. Выберите commit поставки `alxprgstech/ctl`, прошедший review. На рабочей станции
    получите файл именно этой ревизии, а не из ветки или рабочего дерева:
@@ -367,7 +395,8 @@ Developer settings → Personal access tokens → Fine-grained tokens. Resource 
 автоматически). Другие permissions не нужны. Срок действия — не более 90 дней.
 
 На сервере сохраните токен скрытым вводом в root-owned файл вне репозитория и
-`runtime.env`:
+`runtime.env` (для legacy EC2 путь `/etc/alxprgs-sso/github-read.token` остаётся
+совместимым; на ALX-3 предпочтителен `/etc/alxprgs/sso-github-read.token`):
 ```bash
 sudo bash -c 'umask 077; read -rsp "CTL read-only token: " T; printf "%s" "$T" > /etc/alxprgs-sso/github-read.token; unset T; echo'
 sudo chown root:root /etc/alxprgs-sso/github-read.token
@@ -398,7 +427,8 @@ sudo ssoctl self-update --sha <FULL_40_HEX_CTL_COMMIT>
 timeout, наличие обязательных команд, включая `recover-admin` и `self-update`, и
 `--version` с корректным target; один `compile` не считается достаточной проверкой.
 Резервная копия действующего файла создаётся в `/var/lib/alxprgs-sso/operator-backups`
-(root-only, `0600`, уникальное имя без перезаписи), затем файл атомарно заменяется под
+(root-only, `0600`, уникальное имя без перезаписи; на ALX-3 —
+`/var/lib/alxprgs-ctl/sso/operator-backups`), затем файл атомарно заменяется под
 общей flock-блокировкой и проверяется. При ошибке проверки прежний файл восстанавливается
 автоматически, backup сохраняется. Одновременно выполняется не более одной операции
 оператора; другой self-update/deploy/backup/renew ждёт блокировку.
@@ -431,7 +461,7 @@ sudo ssoctl status
 ```
 Если backup недоступен, используйте reviewed `dist/ssoctl` из ctl и сверьте размер и
 SHA-256 с `dist/ctl-manifest.json` того же commit. Подробнее —
-[ctl recovery](https://github.com/alxprgstech/ctl/blob/93c85a48853b71f88380035058838620ee456ab9/docs/recovery.md).
+[ctl recovery](https://github.com/alxprgstech/ctl/blob/000e979d989611f6ee9445090e23ec9ca8bb6952/docs/recovery.md).
 Обновление оператора не обновляет приложение, его версию, контейнеры, БД или nginx и
 не является заменой CD. Для отката приложения используйте существующие release/backup
 процедуры; полный bootstrap ради отката одного скрипта не нужен.

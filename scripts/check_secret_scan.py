@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / ".secrets.baseline"
 REVIEWED_CANDIDATE_PATHS = frozenset(
     {
+        ".agent-context/audit-state.json",
+        ".agent-context/manifest.json",
         ".env.example",
         ".github/workflows/ci.yml",
         "backend/app/config.py",
