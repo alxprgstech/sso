@@ -265,3 +265,32 @@ def test_shared_flock_serializes_operator_operations(operator):
 def test_media_delivery_keeps_the_pinned_digest(operator):
     assert hashlib.sha256(SOURCE).hexdigest() == PROVENANCE["sha256"]
     assert stat.S_IMODE(operator["path"].stat().st_mode) == 0o755
+
+
+def test_alx3_self_update_uses_alx3_operator_and_state(operator, monkeypatch, capsys):
+    marker = operator["tmp"] / "authority"
+    marker.write_text("owner", encoding="utf-8")
+    alx3_operator = operator["tmp"] / "sbin" / "ssoctl"
+    alx3_operator.parent.mkdir()
+    alx3_operator.write_bytes(variant(b"previous"))
+    alx3_operator.chmod(0o755)
+    alx3_state = operator["tmp"] / "alx3-state"
+    alx3_state.mkdir(mode=0o700)
+    monkeypatch.setattr(ctl, "ALX3_AUTHORITY", marker)
+    monkeypatch.setattr(ctl, "ALX3_OPERATOR_PATH", alx3_operator)
+    monkeypatch.setattr(ctl, "ALX3_OPERATOR_STATE", alx3_state)
+    monkeypatch.setattr(ctl, "LEGACY_TOKEN", operator["tmp"] / "missing-legacy.token")
+    monkeypatch.setattr(ctl, "run", lambda *a, **k: pytest.fail("application command must not run"))
+
+    ctl.self_update(None)
+
+    assert alx3_operator.read_bytes() == SOURCE
+    assert stat.S_IMODE(alx3_operator.stat().st_mode) == 0o755
+    backup_dir = alx3_state / "operator-backups"
+    backups = list(backup_dir.glob("*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == variant(b"previous")
+    assert stat.S_IMODE(backups[0].stat().st_mode) == 0o600
+    assert operator["path"].read_bytes() == variant(b"previous")
+    assert not (operator["state"] / "operator-backups").exists()
+    assert "updated" in capsys.readouterr().out
