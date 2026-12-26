@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     generate_csrf_token,
-    get_cookie_name,
     get_current_session,
     get_current_user,
     require_recent_reauthentication,
@@ -19,6 +18,7 @@ from app.api.deps import (
 )
 from app.api.profile import build_user_profile
 from app.config import Settings, get_settings
+from app.core.cookies import clear_auth_cookie, set_auth_cookie
 from app.core.exceptions import (
     AuthenticationException,
     AuthorizationException,
@@ -293,16 +293,11 @@ async def login(
         authorization=SessionAuthorization(expected_revision=user.security_revision or 0),
     )
 
-    cookie_name = get_cookie_name(settings, request)
-    is_secure = (request.url.scheme == "https") or (settings.ENVIRONMENT == "production")
-
-    response.set_cookie(
-        key=cookie_name,
-        value=raw_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/",
+    set_auth_cookie(
+        response,
+        request,
+        settings,
+        raw_token,
         max_age=settings.SESSION_ABSOLUTE_TIMEOUT_SECONDS,
     )
 
@@ -324,8 +319,7 @@ async def logout(
 ) -> dict[str, str]:
     await AuthService.revoke_session(db, session.id, user.id)
 
-    cookie_name = get_cookie_name(settings, request)
-    response.delete_cookie(key=cookie_name, path="/")
+    clear_auth_cookie(response, request, settings)
 
     ip = get_client_ip(request)
     ua = request.headers.get("User-Agent")
@@ -379,7 +373,7 @@ async def change_password(
         user_agent=ua,
     )
     if forced:
-        response.delete_cookie(get_cookie_name(settings, request), path="/")
+        clear_auth_cookie(response, request, settings)
     return {
         "status": "ok",
         "requires_login": forced,
@@ -474,13 +468,14 @@ async def elevate_session(
     locked.amr = amr_for_method(payload.method, password_used="pwd" in split_amr(locked.amr))
     if locked.purpose == "admin_mfa_enrollment":
         locked.purpose = "full"
-    await AuditService.log_event(
-        db,
-        event_type="session_mfa_elevated",
-        user_id=current.id,
-        details={"method": payload.method},
-        commit=False,
-    )
+    if payload.method != "passkey":
+        await AuditService.log_event(
+            db,
+            event_type="session_mfa_elevated",
+            user_id=current.id,
+            details={"method": payload.method},
+            commit=False,
+        )
     await db.commit()
     return await build_user_profile(db, current, locked, settings)
 

@@ -10,9 +10,14 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_cookie_name, get_current_session, limit_security_endpoint
+from app.api.deps import get_current_session, limit_security_endpoint
 from app.config import Settings, get_settings
 from app.core.client_auth import extract_client_credentials
+from app.core.cookies import (
+    clear_auth_cookie,
+    get_oidc_interaction_cookie_name,
+    set_auth_cookie,
+)
 from app.core.exceptions import AuthenticationException, OAuthErrorException
 from app.core.rate_limit import get_client_ip
 from app.core.security import create_jwt, decode_jwt, hash_token, valid_pkce_challenge
@@ -123,11 +128,7 @@ async def authorize(
     # A signed short-lived interaction cookie binds a forced login to this exact
     # request. A new session must have been authenticated after its creation;
     # refreshing/last_activity does not satisfy prompt=login or max_age=0.
-    flow_cookie = (
-        "__Host-oidc_interaction"
-        if settings.ENVIRONMENT == "production" or request.url.scheme == "https"
-        else "oidc_interaction"
-    )
+    flow_cookie = get_oidc_interaction_cookie_name(settings, request)
     digest = hash_token(request.url.query)
     completed_interaction = False
     marker = request.cookies.get(flow_cookie)
@@ -170,14 +171,13 @@ async def authorize(
             },
             300,
         )
-        result.set_cookie(
-            flow_cookie,
+        set_auth_cookie(
+            result,
+            request,
+            settings,
             interaction,
             max_age=300,
-            httponly=True,
-            secure=settings.ENVIRONMENT == "production" or request.url.scheme == "https",
-            samesite="lax",
-            path="/",
+            cookie_name=flow_cookie,
         )
         return result
 
@@ -221,7 +221,7 @@ async def authorize(
     result = redirect_parameters(
         redirect_uri, {"code": code, **({"state": state} if state else {})}
     )
-    result.delete_cookie(flow_cookie, path="/")
+    clear_auth_cookie(result, request, settings, flow_cookie)
     return result
 
 
@@ -458,5 +458,5 @@ async def logout(
         await db.commit()
     target = redirect_uri or settings.FRONTEND_URL
     result = redirect_parameters(target, {"state": state} if state and redirect_uri else {})
-    result.delete_cookie(get_cookie_name(settings, request), path="/")
+    clear_auth_cookie(result, request, settings)
     return result

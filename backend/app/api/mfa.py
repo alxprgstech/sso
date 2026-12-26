@@ -19,6 +19,7 @@ from app.api.deps import (
 )
 from app.api.profile import build_user_profile
 from app.config import Settings, get_settings
+from app.core.cookies import set_auth_cookie
 from app.core.exceptions import AuthenticationException
 from app.core.identity import canonical_email
 from app.core.rate_limit import get_client_ip
@@ -122,15 +123,11 @@ async def verify_totp_login(
         ),
     )
 
-    cookie_name = get_cookie_name(settings, request)
-    is_secure = (request.url.scheme == "https") or (settings.ENVIRONMENT == "production")
-    response.set_cookie(
-        key=cookie_name,
-        value=raw_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/",
+    set_auth_cookie(
+        response,
+        request,
+        settings,
+        raw_token,
         max_age=settings.SESSION_ABSOLUTE_TIMEOUT_SECONDS,
     )
 
@@ -207,15 +204,11 @@ async def verify_recovery_code_login(
         ),
     )
 
-    cookie_name = get_cookie_name(settings, request)
-    is_secure = (request.url.scheme == "https") or (settings.ENVIRONMENT == "production")
-    response.set_cookie(
-        key=cookie_name,
-        value=raw_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/",
+    set_auth_cookie(
+        response,
+        request,
+        settings,
+        raw_token,
         max_age=settings.SESSION_ABSOLUTE_TIMEOUT_SECONDS,
     )
 
@@ -362,15 +355,11 @@ async def passkey_auth_verify(
         ),
     )
 
-    cookie_name = get_cookie_name(settings, request)
-    is_secure = (request.url.scheme == "https") or (settings.ENVIRONMENT == "production")
-    response.set_cookie(
-        key=cookie_name,
-        value=raw_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/",
+    set_auth_cookie(
+        response,
+        request,
+        settings,
+        raw_token,
         max_age=settings.SESSION_ABSOLUTE_TIMEOUT_SECONDS,
     )
 

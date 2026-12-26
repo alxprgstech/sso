@@ -50,7 +50,6 @@ from app.telemetry import (
     TelemetryFastAPI,
     initialize_sentry,
     register_routes,
-    sentry_active,
     shutdown_sentry,
 )
 
@@ -484,7 +483,5 @@ app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(mfa_router)
 app.include_router(oidc_router)
-if sentry_active():
-    # The route table is only used by Sentry event/transaction sanitization; building
-    # the OpenAPI schema at startup is wasted work when telemetry is disabled.
-    register_routes(app)
+# Access logs use the same allowlisted route templates regardless of Sentry.
+register_routes(app)

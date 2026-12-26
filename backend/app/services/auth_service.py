@@ -313,7 +313,21 @@ class AuthService:
         removed = (getattr(res, "rowcount", 0) or 0) > 0
         if removed:
             await revoke_oidc_grants(db, user_id)
-        await AuditService.log_event(db, "session_revoked", user_id=user_id, commit=False)
+            await AuditService.log_event(
+                db,
+                "session_revoked",
+                user_id=user_id,
+                details={"revoked_count": 1},
+                commit=False,
+            )
+        else:
+            await AuditService.log_event(
+                db,
+                "session_revoke_miss",
+                user_id=user_id,
+                details={"revoked_count": 0},
+                commit=False,
+            )
         await db.commit()
         return removed
 
@@ -329,10 +343,26 @@ class AuthService:
         if except_session_id:
             stmt = stmt.where(Session.id != except_session_id)
         res = await db.execute(stmt)
+        count = getattr(res, "rowcount", 0) or 0
         await revoke_oidc_grants(db, user_id)
-        await AuditService.log_event(db, "sessions_revoked", user_id=user_id, commit=False)
+        if count > 0:
+            await AuditService.log_event(
+                db,
+                "sessions_revoked",
+                user_id=user_id,
+                details={"revoked_count": count},
+                commit=False,
+            )
+        else:
+            await AuditService.log_event(
+                db,
+                "sessions_revoke_miss",
+                user_id=user_id,
+                details={"revoked_count": 0},
+                commit=False,
+            )
         await db.commit()
-        return getattr(res, "rowcount", 0) or 0
+        return count
 
     @staticmethod
     async def register_user(

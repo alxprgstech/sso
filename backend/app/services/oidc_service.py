@@ -325,6 +325,7 @@ class OIDCService:
                 ip_address=ip_address,
                 user_agent=user_agent,
                 details={"family_id": str(rt_obj.family_id), "client_id": client_id},
+                commit=False,
             )
             await db.commit()
             raise OAuthErrorException(
@@ -361,6 +362,7 @@ class OIDCService:
                     ip_address=ip_address,
                     user_agent=user_agent,
                     details={"family_id": str(rt_obj.family_id), "client_id": client_id},
+                    commit=False,
                 )
                 await db.commit()
                 raise OAuthErrorException(
@@ -526,8 +528,8 @@ class OIDCService:
             amr=amr,
         )
         db.add(new_rt)
-        await db.commit()
-
+        # Token creation/rotation, revocation of the previous token, audit and
+        # notification enqueue share one commit; any audit failure rolls back.
         await AuditService.log_event(
             db,
             event_type="token_issued",
@@ -535,7 +537,9 @@ class OIDCService:
             ip_address=ip_address,
             user_agent=user_agent,
             details={"client_id": client.client_id, "scope": scope},
+            commit=False,
         )
+        await db.commit()
 
         return TokenResponse(
             access_token=access_token,

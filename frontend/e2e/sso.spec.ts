@@ -108,7 +108,7 @@ test.describe("ALXPRGS SSO End-to-End Suite", () => {
     await expect(page.getByRole("heading", { name: "Вход в ALXPRGS" })).toBeVisible({ timeout: 10000 });
   });
 
-  test("03. Open Mode: Self-Registration of New User and Standard User Access", async ({ page }) => {
+  test("03. Open Mode: Self-Registration of New User and Standard User Access", async ({ page, context }) => {
     await page.goto("/");
 
     // Ссылка на регистрацию теперь должна отображаться
@@ -171,6 +171,7 @@ test.describe("ALXPRGS SSO End-to-End Suite", () => {
     // Выходим
     await page.click('button:has-text("Выйти")');
     await expect(page.getByRole("heading", { name: "Вход в ALXPRGS" })).toBeVisible({ timeout: 10000 });
+    expect((await context.cookies()).map((cookie) => cookie.name)).not.toContain("alx_session");
   });
 
   test("04. Restore Default Closed Registration Mode as Admin", async ({ page }) => {

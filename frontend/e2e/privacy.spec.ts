@@ -305,6 +305,9 @@ test("account deletion: real default/enabled policy, limited access and keyboard
   await expect(
     page.getByRole("heading", { name: "Вход в ALXPRGS" }),
   ).toBeVisible();
+  expect((await context.cookies()).map((cookie) => cookie.name)).not.toContain(
+    "alx_session",
+  );
   await type(page, page.getByLabel("Имя пользователя или Email"), username);
   await type(
     page,

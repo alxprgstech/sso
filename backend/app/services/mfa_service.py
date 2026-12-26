@@ -68,6 +68,8 @@ __all__ = [
     "WebAuthnContext",
     "PasskeyRegistration",
     "PasskeyAuthentication",
+    "PURPOSE_EVENTS",
+    "passkey_event_type",
     "EmailVerificationService",
     "sent_emails_sink",
     "encrypt_totp_secret",
@@ -75,6 +77,23 @@ __all__ = [
     "_cred_id_to_bytes",
     "totp_step_usable",
 ]
+
+# Purpose is server-selected at every call site. Keep the audit vocabulary closed:
+# an unknown purpose must stay neutral instead of looking like account deletion.
+PURPOSE_EVENTS: dict[str, str] = {
+    "authentication": "passkey_login_success",
+    "session_elevation": "session_mfa_elevated",
+    "security_reauth": "passkey_reauth_verified",
+    "external_step_up": "external_step_up_passkey_verified",
+    "deletion_request": "deletion_factor_verified",
+    "deletion_cancel": "deletion_factor_verified",
+}
+NEUTRAL_PASSKEY_EVENT = "passkey_factor_verified"
+
+
+def passkey_event_type(purpose: str) -> str:
+    return PURPOSE_EVENTS.get(purpose, NEUTRAL_PASSKEY_EVENT)
+
 
 settings = get_settings()
 
@@ -346,11 +365,9 @@ class WebAuthnService:
 
         db.add(
             AuditEvent(
-                event_type="passkey_login_success"
-                if purpose == "authentication"
-                else "deletion_factor_verified",
+                event_type=passkey_event_type(purpose),
                 user_id=user.id,
-                details={},
+                details={"method": "passkey"} if purpose == "session_elevation" else {},
             )
         )
         await db.flush()

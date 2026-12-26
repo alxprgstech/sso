@@ -14,6 +14,11 @@
 - #51: лимиты Pydantic-схем согласованы с колонками PostgreSQL через `core/limits.py` (redirect URIs 512, passkey name 128, roles 50, email 255) — 422 вместо 500 на превышении.
 - #48: `refreshUser` различает 401 и временные 5xx/network/403: сохраняет пользователя, показывает повторяемую ошибку `SessionNotice` и восстанавливает интерфейс без перезагрузки; Playwright-скриншоты в `docs/tasks/sso-audit-backlog/screenshots/`.
 - #57: актуализированы head миграций и исторические разделы README/operations/02/data-model/releases/migration; добавлен docs-check против `database_policy.SCHEMA_REVISION`.
+- #47: удаление auth/OIDC cookie через единый helper с атрибутами установки (`Secure`/`Path=/`/без `Domain` для `__Host-`, `alx_session` в dev HTTP); проверено в реальном Chromium на HTTPS и HTTP, включая logout, OIDC logout, interaction, временный пароль и отмену удаления.
+- #52: Passkey-аудит различает login, session elevation, security reauth, external step-up, deletion request/cancel и нейтральный неизвестный purpose.
+- #53: route-шаблоны access-логов доступны без Sentry; query/заголовки/тела/IP не логируются.
+- #54: выпуск/ротация refresh-токенов, отзыв прежнего токена и аудит выполняются одной транзакцией; сбой аудита откатывается, повтор со старым токеном успешен.
+- #61: `session_revoked`/`sessions_revoked` пишутся только при фактическом удалении; miss-события отделены и не содержат ID сессии.
 
 ### Изменено
 
