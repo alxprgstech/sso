@@ -453,9 +453,6 @@ class EmailVerificationService:
         user = await lock_user(db, user.id)
         if not user.is_active:
             raise AuthenticationException("Аккаунт недоступен")
-        await db.execute(
-            delete(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)
-        )
         raw_token = generate_random_token(32)
         code = new_code()
         now = datetime.now(timezone.utc)
@@ -469,8 +466,6 @@ class EmailVerificationService:
             security_revision=revision(user),
         )
         tok.code_hash = code_hash(active_settings, tok.id, code)
-        db.add(tok)
-        await db.commit()
         message = build_message(
             to_email=email,
             username=user.username,
@@ -480,6 +475,26 @@ class EmailVerificationService:
             details=details or {},
             settings=active_settings,
         )
+        try:
+            await deliver_message(message, active_settings)
+        except SESEmailDeliveryError as error:
+            from app.telemetry import capture_infrastructure_failure
+
+            capture_infrastructure_failure(error, "email_delivery")
+            # No new token is stored for an undelivered message; any previous
+            # token is left unchanged so a retry does not invent a second
+            # unverified credential. The failure audit commits independently.
+            await AuditService.log_event(
+                db,
+                event_type="email_delivery_failed",
+                user_id=user.id,
+                details={"reason": error.reason, "provider": active_settings.EMAIL_PROVIDER},
+            )
+            raise
+        await db.execute(
+            delete(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)
+        )
+        db.add(tok)
         if active_settings.ENVIRONMENT == "testing":
             sent_emails_sink.append(
                 {
@@ -490,18 +505,6 @@ class EmailVerificationService:
                     "challenge_id": str(tok.id),
                     "timestamp": now.isoformat(),
                 }
-            )
-        try:
-            await deliver_message(message, active_settings)
-        except SESEmailDeliveryError as error:
-            from app.telemetry import capture_infrastructure_failure
-
-            capture_infrastructure_failure(error, "email_delivery")
-            await AuditService.log_event(
-                db,
-                event_type="email_delivery_failed",
-                user_id=user.id,
-                details={"reason": error.reason, "provider": active_settings.EMAIL_PROVIDER},
             )
         await AuditService.log_event(db, event_type="email_verification_requested", user_id=user.id)
         return raw_token

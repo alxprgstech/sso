@@ -36,6 +36,7 @@ const apiMock = vi.hoisted(() => ({
   getSystemStatus: vi.fn(),
   updateRegistrationMode: vi.fn(),
   changePassword: vi.fn(),
+  clearSessionReadGrant: vi.fn(),
   getAuditEvents: vi.fn(),
   downloadAudit: vi.fn(),
   setupTotp: vi.fn(),
@@ -387,6 +388,70 @@ describe("server capabilities and account flows", () => {
     );
     expect(screen.getByText("Пароль обновлён")).toBeTruthy();
     expect(apiMock.getSessions).not.toHaveBeenCalled();
+  });
+
+  it("refreshes assurance and prompts MFA for admin after password change without reload", async () => {
+    const elevated = {
+      ...admin,
+      has_totp: true,
+      mfa_verified: true,
+      admin_mfa_required: false,
+    };
+    const degraded = {
+      ...elevated,
+      mfa_verified: false,
+      admin_mfa_required: true,
+    };
+    apiMock.getMe
+      .mockResolvedValueOnce(elevated)
+      .mockResolvedValueOnce(degraded);
+    apiMock.getCapabilities.mockResolvedValue({
+      ...disabled,
+      totp_enabled: true,
+    });
+    apiMock.changePassword.mockResolvedValue({
+      status: "ok",
+      message: "Пароль успешно изменён, остальные сессии отозваны",
+    });
+    window.history.replaceState({}, "", "/account/security");
+    render(<App />);
+    expect(
+      await screen.findByText("подтверждена вторым фактором"),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Изменить пароль" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Смена пароля" });
+    const inputs = dialog.querySelectorAll<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    fireEvent.change(inputs[0], { target: { value: "CurrentPassword123!" } });
+    fireEvent.change(inputs[1], {
+      target: { value: "NewPasswordRegression2026!" },
+    });
+    fireEvent.change(inputs[2], {
+      target: { value: "NewPasswordRegression2026!" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Сохранить новый пароль" }),
+    );
+    await waitFor(() => expect(apiMock.getMe).toHaveBeenCalledTimes(2));
+    expect(apiMock.clearSessionReadGrant).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/подтверждение второго фактора сброшено/)).toBeTruthy();
+    expect(screen.queryByText("подтверждена вторым фактором")).toBeNull();
+    const alert = await screen.findByText(
+      /Для доступа к панели администратора необходимо настроить и подтвердить второй фактор/,
+    );
+    expect(alert).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("link", { name: "Перейти к защищённой настройке" }),
+    );
+    expect(
+      await screen.findByRole("heading", {
+        name: "Защита панели администратора",
+      }),
+    ).toBeTruthy();
+    expect(screen.getByText("Подтвердите второй фактор")).toBeTruthy();
   });
 
   it("shows full audit details and exports the active server filter", async () => {

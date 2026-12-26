@@ -168,7 +168,7 @@ export const AdminMfaPage: React.FC = () => {
   };
 
   return (
-    <div className="admin-page space-y-6">
+    <div className="admin-page space-y-6 p-4 md:p-6">
       <header className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <h1>Защита панели администратора</h1>

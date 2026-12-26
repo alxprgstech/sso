@@ -71,7 +71,11 @@ class AdminService:
 
     @staticmethod
     async def get_user_by_id(
-        db: AsyncSession, user_id: uuid.UUID, *, lock: bool = False
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        lock: bool = False,
+        refresh: bool = False,
     ) -> User | None:
         stmt = (
             select(User)
@@ -82,7 +86,9 @@ class AdminService:
             .where(User.id == user_id)
         )
         if lock:
-            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+            stmt = stmt.with_for_update()
+        if lock or refresh:
+            stmt = stmt.execution_options(populate_existing=True)
         result = await db.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -285,7 +291,9 @@ class AdminService:
             await invalidate_security_state(db, user)
 
         await db.commit()
-        return await AdminService.get_user_by_id(db, user.id)  # type: ignore
+        # The identity map keeps the pre-mutation roles collection because
+        # expire_on_commit=False; refresh the committed relationship state.
+        return await AdminService.get_user_by_id(db, user.id, refresh=True)  # type: ignore
 
     @staticmethod
     async def revoke_all_user_sessions(

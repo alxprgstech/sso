@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -48,6 +48,7 @@ from app.services.mfa_service import (
     PasskeyRegistration,
     PasskeyAuthentication,
 )
+from app.services.ses_email import SESEmailDeliveryError
 from app.services.verification_email import request_details
 from app.services.webauthn_assertion import validated_credential_id
 
@@ -426,13 +427,22 @@ async def _request_user_email(
 
         session = await get_current_session(context.request, context.db, context.settings)
         await consume(context.db, user, session, context.request)
-    await EmailVerificationService.send_verification(
-        context.db,
-        user,
-        target_email,
-        context.settings,
-        request_details(context.request, context.settings),
-    )
+    try:
+        await EmailVerificationService.send_verification(
+            context.db,
+            user,
+            target_email,
+            context.settings,
+            request_details(context.request, context.settings),
+        )
+    except SESEmailDeliveryError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "email_delivery_failed",
+                "detail": "Не удалось отправить письмо с подтверждением. Попробуйте позже.",
+            },
+        ) from error
     return {"status": "ok", "message": f"Письмо с подтверждением отправлено на {target_email}"}
 
 
@@ -448,13 +458,19 @@ async def _request_unverified_email(context: EmailRequestContext, email: str) ->
     target_users = list(result.scalars().all())
 
     if len(target_users) == 1 and not target_users[0].email_verified:
-        await EmailVerificationService.send_verification(
-            context.db,
-            target_users[0],
-            clean_email,
-            context.settings,
-            request_details(context.request, context.settings),
-        )
+        try:
+            await EmailVerificationService.send_verification(
+                context.db,
+                target_users[0],
+                clean_email,
+                context.settings,
+                request_details(context.request, context.settings),
+            )
+        except SESEmailDeliveryError:
+            # The public endpoint must not distinguish a known address whose
+            # provider failed from an unknown address: keep the same neutral
+            # response while only the failure audit records the event.
+            return
 
 
 @email_router.post("/request")
@@ -496,7 +512,7 @@ async def request_email_verification(
     # Возвращаем нейтральный ответ
     return {
         "status": "ok",
-        "message": "Если указанный адрес зарегистрирован в системе, на него отправлено письмо с подтверждением",
+        "message": "Если указанный адрес зарегистрирован в системе, проверьте почту.",
     }
 
 

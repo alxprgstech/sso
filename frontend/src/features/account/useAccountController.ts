@@ -395,13 +395,20 @@ export function useAccountController() {
     }
 
     setPasswordLoading(true);
+    const hadAssurance = Boolean(user?.mfa_verified);
     try {
       const res = await api.changePassword(currentPassword, newPassword);
-      setPasswordSuccess(res.message || "Пароль успешно обновлён");
+      api.clearSessionReadGrant();
+      setSessions([]);
+      await refreshUser();
+      setPasswordSuccess(
+        hadAssurance
+          ? "Пароль изменён. Текущая сессия сохранена, подтверждение второго фактора сброшено — для действий администратора подтвердите фактор заново."
+          : res.message || "Пароль успешно обновлён",
+      );
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setSessions([]);
       setShowPasswordModal(false);
       window.setTimeout(() => passwordTriggerRef.current?.focus(), 0);
     } catch (err: unknown) {

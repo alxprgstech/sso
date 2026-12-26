@@ -197,6 +197,18 @@ export function StepUpPage() {
   const remaining = plan
     ? plan.methods.filter((method) => !verified.includes(method))
     : [];
+  const passwordPending = Boolean(
+    plan?.methods.includes("password") && !verified.includes("password"),
+  );
+  const activeMethod: StepUpMethod | null = passwordPending
+    ? "password"
+    : (remaining[0] ?? null);
+  const upcomingMethods = activeMethod
+    ? remaining.filter((method) => method !== activeMethod)
+    : [];
+  const completedInPlan = plan
+    ? plan.methods.filter((method) => verified.includes(method)).length
+    : 0;
 
   function applyResult(result: StepUpVerifyResult) {
     if (result.completed && result.redirect_to) {
@@ -476,7 +488,17 @@ export function StepUpPage() {
             <strong>{methodsLabel(plan.methods)}</strong>.
           </p>
 
-          {remaining.includes("password") && (
+          {activeMethod && (
+            <p className="text-sm text-secondary" role="status">
+              Шаг {completedInPlan + 1} из {plan.methods.length}:{" "}
+              {METHOD_LABELS[activeMethod]}
+              {upcomingMethods.length > 0
+                ? ` · далее: ${methodsLabel(upcomingMethods)}`
+                : ""}
+            </p>
+          )}
+
+          {activeMethod === "password" && (
             <form onSubmit={submitPassword} className="space-y-3">
               <Field id="step-up-password" label="Текущий пароль">
                 <PasswordInput
@@ -495,7 +517,7 @@ export function StepUpPage() {
             </form>
           )}
 
-          {remaining.includes("totp") && (
+          {activeMethod === "totp" && (
             <form onSubmit={submitCode} className="space-y-3">
               <Field id="step-up-code" label="Код из приложения-аутентификатора">
                 <OTPInput
@@ -512,7 +534,7 @@ export function StepUpPage() {
             </form>
           )}
 
-          {remaining.includes("passkey") && (
+          {activeMethod === "passkey" && (
             <Button
               variant="primary"
               className="w-full"
@@ -524,7 +546,7 @@ export function StepUpPage() {
             </Button>
           )}
 
-          {remaining.length === 0 && (
+          {activeMethod === null && (
             <p className="text-sm text-secondary" role="status">
               Все необходимые факторы подтверждены. Завершаем операцию…
             </p>

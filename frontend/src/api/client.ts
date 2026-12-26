@@ -115,7 +115,7 @@ class ApiClient {
     this.reauthenticationHandler = handler;
   }
 
-  private clearSessionReadGrant() {
+  clearSessionReadGrant() {
     this.sessionReadGrant = null;
     try {
       globalThis.sessionStorage?.removeItem(SESSIONS_READ_GRANT_KEY);

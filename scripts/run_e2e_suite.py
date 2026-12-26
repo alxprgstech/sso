@@ -103,6 +103,7 @@ def browser_profiles(suite: str, base_env: dict[str, str]) -> list[BrowserProfil
                 "privacy",
                 "appearance",
                 "session-resilience",
+                "audit-stage3-visual",
             ),
         ),
         ("enabled", ("passkey", "all"), ("passkey", "totp", "telemetry", "privacy")),
