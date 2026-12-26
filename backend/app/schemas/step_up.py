@@ -124,6 +124,7 @@ class StepUpVerifyResponse(BaseModel):
 
 class StepUpDenyResponse(BaseModel):
     status: Literal["denied"]
+    redirect_to: str | None = None
 
 
 class StepUpRedeemRequest(BaseModel):

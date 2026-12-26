@@ -198,8 +198,8 @@ class ApiClient {
     );
   }
 
-  async denyStepUpRequest(token: string): Promise<{ status: "denied" }> {
-    return this.request<{ status: "denied" }>(
+  async denyStepUpRequest(token: string): Promise<{ status: "denied"; redirect_to: string | null }> {
+    return this.request<{ status: "denied"; redirect_to: string | null }>(
       `/api/v1/step-up/requests/${encodeURIComponent(token)}/deny`,
       { method: "POST" },
     );
@@ -436,6 +436,22 @@ class ApiClient {
     return this.request<AdminClient>(`/api/v1/admin/clients/${clientId}/rotate-secret`, {
       method: "POST",
     });
+  }
+
+  async updateClientRedirectUris(
+    clientId: string,
+    data: {
+      redirect_uris: string[];
+      confirm_removed_redirect_uris?: string[];
+    },
+  ): Promise<AdminClient> {
+    return this.request<AdminClient>(
+      `/api/v1/admin/clients/${clientId}/redirect-uris`,
+      {
+        method: "PUT",
+        body: JSON.stringify(data),
+      },
+    );
   }
 
   async deleteClient(clientId: string): Promise<void> {

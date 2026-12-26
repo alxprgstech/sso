@@ -19,6 +19,7 @@ from app.models.user import User
 from app.schemas.admin import (
     AdminAuditEventResponse,
     AdminClientCreateRequest,
+    AdminClientRedirectUrisUpdate,
     AdminClientResponse,
     AdminClientStepUpUpdate,
     AdminUserCreateRequest,
@@ -243,6 +244,27 @@ async def rotate_client_secret(
         admin_user_id=admin.id,
     )
     return _client_response(client, new_secret)
+
+
+@router.put(
+    "/clients/{client_id}/redirect-uris",
+    response_model=AdminClientResponse,
+    dependencies=[Depends(verify_csrf)],
+)
+async def update_client_redirect_uris(
+    client_id: str,
+    payload: AdminClientRedirectUrisUpdate,
+    admin: User = Depends(require_admin_user),
+    db: AsyncSession = Depends(get_db),
+) -> AdminClientResponse:
+    client = await AdminService.update_client_redirect_uris(
+        db,
+        client_id,
+        payload.redirect_uris,
+        confirm_removed_redirect_uris=payload.confirm_removed_redirect_uris,
+        admin_user_id=admin.id,
+    )
+    return _client_response(client)
 
 
 @router.patch(

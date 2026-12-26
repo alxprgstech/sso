@@ -434,7 +434,7 @@ async def test_subject_session_expiry_denial_and_policy_failures(
         pg_client, pg_session, username="step_up_binding", email="binding@example.test"
     )
     rp = await create_rp(pg_session, name="Binding RP")
-    created, _, _, _ = await create_step_up(pg_client, rp, subject=user.id)
+    created, request_body, _, _ = await create_step_up(pg_client, rp, subject=user.id)
     assert created.status_code == 201
     token = created.json()["request_token"]
     assert (await pg_client.get(f"/api/v1/step-up/requests/{token}")).status_code == 200
@@ -484,9 +484,23 @@ async def test_subject_session_expiry_denial_and_policy_failures(
     finally:
         await other_client.aclose()
 
-    # The original session can still explicitly deny; no proof is created.
+    # The original session can still explicitly deny; no proof is created and
+    # the browser receives a registered redirect with error + state, never code.
     denied = await pg_client.post(f"/api/v1/step-up/requests/{token}/deny", headers=headers)
     assert denied.status_code == 200
+    denied_body = denied.json()
+    assert denied_body["status"] == "denied"
+    denied_url = urlsplit(denied_body["redirect_to"])
+    assert (denied_url.scheme, denied_url.netloc, denied_url.path) == (
+        "https",
+        "rp.example.test",
+        "/step-up/callback",
+    )
+    denied_query = dict(parse_qsl(denied_url.query))
+    assert denied_query["error"] == "access_denied"
+    assert denied_query["state"] == request_body["state"]
+    assert denied_query["iss"]
+    assert "code" not in denied_query
     after_deny = await pg_client.get(f"/api/v1/step-up/requests/{token}")
     assert after_deny.status_code == 410
 
@@ -674,6 +688,132 @@ async def test_redirect_removal_rejects_redeem(pg_session, pg_client, step_up_pr
     rejected = await redeem(pg_client, rp, code, verifier)
     assert rejected.status_code == 400
     assert rejected.json()["error"] == "invalid_grant"
+
+
+@pytest.mark.asyncio
+async def test_deny_preserves_registered_redirect_query(pg_session, pg_client, step_up_profile):
+    user, _, headers = await login_user(
+        pg_client, pg_session, username="step_up_deny_query", email="deny-query@example.test"
+    )
+    redirect_uri = "https://rp.example.test/step-up/callback?keep=1&marker=two"
+    rp = await create_rp(pg_session, name="Query Redirect RP", redirect_uri=redirect_uri)
+    created, request_body, _, _ = await create_step_up(
+        pg_client,
+        rp,
+        subject=user.id,
+        redirect_uri=redirect_uri,
+    )
+    assert created.status_code == 201
+    token = created.json()["request_token"]
+    assert (await pg_client.get(f"/api/v1/step-up/requests/{token}")).status_code == 200
+    denied = await pg_client.post(f"/api/v1/step-up/requests/{token}/deny", headers=headers)
+    assert denied.status_code == 200
+    url = urlsplit(denied.json()["redirect_to"])
+    query = dict(parse_qsl(url.query))
+    assert query["keep"] == "1"
+    assert query["marker"] == "two"
+    assert query["error"] == "access_denied"
+    assert query["state"] == request_body["state"]
+    assert "code" not in query
+
+
+@pytest.mark.asyncio
+async def test_admin_redirect_uri_lifecycle_is_exact_confirmed_and_audited(
+    pg_session, step_up_profile
+):
+    from app.core.exceptions import AuthorizationException
+    from app.models.audit import AuditEvent
+    from app.services.admin_service import AdminService
+
+    login_uri = "https://rp.example.test/login/callback"
+    deletion_uri = "https://rp.example.test/api/v1/members/deletion/callback"
+    client, _ = await AdminService.create_client(
+        pg_session,
+        client_name="Redirect Lifecycle RP",
+        client_type="confidential",
+        redirect_uris=[login_uri],
+        allowed_scopes=["openid"],
+    )
+    updated = await AdminService.update_client_redirect_uris(
+        pg_session,
+        client.client_id,
+        [login_uri, REDIRECT_URI, deletion_uri],
+    )
+    assert {entry.uri for entry in updated.redirect_uris} == {
+        login_uri,
+        REDIRECT_URI,
+        deletion_uri,
+    }
+    await pg_session.flush()
+    events = (
+        await pg_session.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == "oidc_client_redirects_updated")
+        )
+    ).all()
+    assert events[-1].details["added_count"] == 2
+    assert events[-1].details["removed_count"] == 0
+
+    with pytest.raises(AuthorizationException, match="Подтвердите удаление"):
+        await AdminService.update_client_redirect_uris(
+            pg_session,
+            client.client_id,
+            [login_uri],
+        )
+    with pytest.raises(AuthorizationException, match="Подтвердите удаление"):
+        await AdminService.update_client_redirect_uris(
+            pg_session,
+            client.client_id,
+            [login_uri],
+            confirm_removed_redirect_uris=[REDIRECT_URI],
+        )
+    current = (
+        await pg_session.scalars(
+            select(OIDCRedirectUri.uri).where(OIDCRedirectUri.client_id == client.id)
+        )
+    ).all()
+    assert set(current) == {login_uri, REDIRECT_URI, deletion_uri}
+
+    updated = await AdminService.update_client_redirect_uris(
+        pg_session,
+        client.client_id,
+        [login_uri, deletion_uri],
+        confirm_removed_redirect_uris=[REDIRECT_URI],
+    )
+    assert {entry.uri for entry in updated.redirect_uris} == {login_uri, deletion_uri}
+    await pg_session.flush()
+    events = (
+        await pg_session.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == "oidc_client_redirects_updated")
+        )
+    ).all()
+    assert events[-1].details["removed_count"] == 1
+
+    for bad in (
+        "http://rp.example.test/callback",
+        "javascript:alert(1)",
+        "https://rp.example.test/*",
+        "https://" + "user" + ":" + "synthetic" + "@rp.example.test/callback",
+        "https://rp.example.test/callback#fragment",
+        "https://rp.example.test/callback\n",
+    ):
+        with pytest.raises(AuthorizationException):
+            await AdminService.update_client_redirect_uris(
+                pg_session,
+                client.client_id,
+                [login_uri, deletion_uri, bad],
+            )
+    with pytest.raises(AuthorizationException):
+        await AdminService.update_client_redirect_uris(
+            pg_session,
+            client.client_id,
+            [login_uri, login_uri],
+        )
+    current = (
+        await pg_session.scalars(
+            select(OIDCRedirectUri.uri).where(OIDCRedirectUri.client_id == client.id)
+        )
+    ).all()
+    assert set(current) == {login_uri, deletion_uri}
 
 
 @pytest.mark.asyncio

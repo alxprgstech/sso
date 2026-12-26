@@ -250,3 +250,22 @@ Self-audit (не независимый аудит): проверены admin AP
 | Secret scan | `scripts/check_secret_scan.py --self-test` — см. final-verification |
 
 Ограничения: локальный Windows-стенд не содержит `psql`/`pg_dump` — соответствующие migration/backup тесты остаются environment-only и проверяются Linux CI; CodeScene live-gates, Firefox/WebKit, внешние SES/Resend/Sentry, публичный TLS/DNS и production load не проверялись. GitHub Actions для финального HEAD — после push; локальные PASS не заменяют remote CI.
+
+
+## ISSUE-30-STEPUP-ADMIN-01 — локальная приёмка SSO-исправлений 2026-12-26
+
+Ветка `new/issue-30-step-up-redirects` от `origin/main` `ad327dfb4fb1519a1e41c4e9dd23bde0b038550e`, Draft PR https://github.com/alxprgstech/sso/pull/73 (code commit `3999fbc`). Закрыты SSO-части аудита Issue #30: P2-02 (redirect URI lifecycle), P3-01 (возврат отмены hosted step-up), P3-02 (минимизация description/ПД), ADR-0039. Production-клиенты, секреты, DNS, EC2/ALX-3/CTL, GitHub CI и release не затрагивались; merge/deploy не выполнялись.
+
+| Проверка | Фактический результат |
+| --- | --- |
+| Targeted pytest: `tests/integration/test_external_step_up_pg.py`, `test_admin_redirect_uris_pg.py`, `test_admin_authorization_order_pg.py`, `tests/test_admin_api.py`, `tests/test_step_up_policy.py`, `tests/test_documented_api_contract.py`, `packages/python-sdk/tests/test_step_up_sdk.py` | **36 passed** на отдельной мигрированной PostgreSQL 16.10 с test marker |
+| Полный `pytest -v tests/` в локальном Linux-контейнере (`python:3.12-slim-bookworm` + PostgreSQL 16.10, hashed lock, test marker) | **940 passed, 16 skipped, 5 deselected, 28 subtests passed** (175.65s); 16 skipped — Windows-only PowerShell reset/start tests (`unittest.skipUnless(sys.platform == "win32")`), покрыты Windows safety-набором; 5 deselected — opt-in `email_external` (реальная SES/Testmail доставка вне локального контура) |
+| Windows safety suite (PowerShell 5.1 и pwsh 7) | **90 passed, 3 deselected, 4 subtests passed** (23.92s) |
+| Дополнительные профили | disabled fail-closed **4 passed**; enabled MFA/verified-email group **20 passed** |
+| Ruff check / ruff format --check / mypy | PASS (280 files проверены format, mypy 84 files); изменённые и остальные файлы отформатированы |
+| `bump_version.py check`, `hashed_locks.py`, `runtime_lock.py --check`, `build_lock.py --check`, `pip check` | PASS |
+| `check_secret_scan.py --self-test` | Synthetic control rejected; 0 новых кандидатов в изменённых/новых файлах; остаются только pre-existing `.agent-context/` кандидаты из открытого PR #72, baseline не менялся |
+| Frontend: lint, typecheck, typecheck:tests, test:unit, test:components, build | PASS; unit 20, components 79 (включая `StepUpPage.component.test.tsx`: cancel redirect_to/error/state), production build PASS |
+| Реальный локальный MP+SSO+PostgreSQL E2E | 44 browser checks + 36 DB checks PASS: redirect URIs существующего клиента, отмена hosted step-up возвращает на карточку с `error=access_denied`, password+TOTP, proof consume/redeem, описание без ФИО/ПД, аудит redirects, SSO-аккаунт сохранён |
+
+Ограничения: реальные SES/Testmail (`5 deselected` `email_external`), GitHub Actions CI, CodeScene, Linux/Playwright-матрица (кроме локального E2E выше) и production-акцепт остаются на независимую проверку; hosted CI вручную не запускался. Диагностика/значения секретов не выводились.

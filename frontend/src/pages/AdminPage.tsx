@@ -64,6 +64,14 @@ export const AdminPage: React.FC = () => {
     setNewStepUpActions,
     newStepUpTtl,
     setNewStepUpTtl,
+    editingClient,
+    editRedirectUris,
+    setEditRedirectUris,
+    confirmRemoveRedirects,
+    setConfirmRemoveRedirects,
+    openRedirectModal,
+    closeRedirectModal,
+    handleUpdateRedirectUris,
     secretModal,
     setSecretModal,
     auditEvents,
@@ -94,6 +102,16 @@ export const AdminPage: React.FC = () => {
     handleDeleteClient,
     handleUpdateRegistrationMode,
   } = useAdminController(section);
+  const removedRedirectUris = editingClient
+    ? editingClient.redirect_uris.filter(
+        (uri) =>
+          !editRedirectUris
+            .split("\n")
+            .map((value) => value.trim())
+            .filter(Boolean)
+            .includes(uri),
+      )
+    : [];
   return (
     <SectionNavigation mode="admin">
       <div className="admin-page space-y-6">
@@ -431,6 +449,10 @@ export const AdminPage: React.FC = () => {
                       <ActionMenu
                         label={`Действия: ${c.client_name}`}
                         actions={[
+                          {
+                            label: "Изменить Redirect URIs",
+                            run: () => openRedirectModal(c),
+                          },
                           ...(c.client_type === "confidential"
                             ? [
                                 {
@@ -1138,6 +1160,94 @@ export const AdminPage: React.FC = () => {
                     <Button
                       type="button"
                       onClick={() => closeClientModal()}
+                      className="w-full"
+                    >
+                      Отмена
+                    </Button>
+                  </div>
+                </fieldset>
+              </form>
+            </AccessibleDialog>
+          </div>
+        )}
+
+        {/* Модальное окно изменения Redirect URIs существующего клиента */}
+        {editingClient && (
+          <div className="contents">
+            <AccessibleDialog
+              label="Изменение Redirect URIs"
+              busy={mutationBusy}
+              onClose={() => closeRedirectModal()}
+              className="max-w-md space-y-4"
+            >
+              <h3 className="text-lg font-bold text-primary">
+                Redirect URIs клиента
+              </h3>
+              <p className="text-xs text-secondary">
+                Клиент {editingClient.client_name} ·{" "}
+                <span className="font-mono">{editingClient.client_id}</span>
+              </p>
+              {pageError && <Alert>{pageError}</Alert>}
+              <form onSubmit={handleUpdateRedirectUris} className="space-y-3">
+                <fieldset disabled={mutationBusy} className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="adminpage-edit-redirect-uris"
+                      className="block text-xs font-medium text-primary"
+                    >
+                      Разрешенные Redirect URIs (по одному на строку)
+                    </label>
+                    <Textarea
+                      id="adminpage-edit-redirect-uris"
+                      required
+                      rows={4}
+                      value={editRedirectUris}
+                      onChange={(e) => {
+                        setEditRedirectUris(e.target.value);
+                        setConfirmRemoveRedirects(false);
+                      }}
+                      className="mt-1 w-full"
+                    />
+                    <p className="mt-1 text-xs text-secondary">
+                      Сопоставление только точное. Схемы кроме HTTPS (или
+                      разрешенного локального HTTP) отклоняются.
+                    </p>
+                  </div>
+                  {removedRedirectUris.length > 0 && (
+                    <div className="rounded-md border border-border p-3 text-xs">
+                      <p className="font-medium text-primary">
+                        Будут удалены Redirect URIs:
+                      </p>
+                      <ul className="mt-1 space-y-1 font-mono">
+                        {removedRedirectUris.map((uri) => (
+                          <li key={uri}>{uri}</li>
+                        ))}
+                      </ul>
+                      <label className="mt-2 flex items-start gap-2">
+                        <Checkbox
+                          checked={confirmRemoveRedirects}
+                          onChange={(event) =>
+                            setConfirmRemoveRedirects(event.target.checked)
+                          }
+                        />
+                        <span>
+                          Подтверждаю удаление перечисленных Redirect URIs
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                  <div className="flex space-x-3 pt-3">
+                    <Button
+                      type="submit"
+                      loading={mutationBusy}
+                      className="w-full"
+                      variant="primary"
+                    >
+                      Сохранить
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => closeRedirectModal()}
                       className="w-full"
                     >
                       Отмена

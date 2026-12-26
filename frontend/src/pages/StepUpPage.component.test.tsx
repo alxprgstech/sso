@@ -64,7 +64,10 @@ it("shows the trusted client and bound operation, then denies without proof", as
     passkey_enabled: false,
     expires_at: new Date(Date.now() + 120000).toISOString(),
   });
-  apiMock.denyStepUpRequest.mockResolvedValue({ status: "denied" });
+  apiMock.denyStepUpRequest.mockResolvedValue({
+    status: "denied",
+    redirect_to: "https://rp.example.test/step-up/callback?error=access_denied&state=s",
+  });
 
   renderPage();
 
@@ -76,6 +79,10 @@ it("shows the trusted client and bound operation, then denies without proof", as
   fireEvent.click(screen.getByRole("button", { name: "Отменить действие" }));
   expect(await screen.findByText("Действие отменено")).toBeTruthy();
   expect(apiMock.denyStepUpRequest).toHaveBeenCalledWith(TOKEN);
+  expect(screen.getByRole("button", { name: "Вернуться в приложение" })).toBeTruthy();
+  expect(
+    screen.getByText(/Возвращаем вас в приложение — запись не изменена/),
+  ).toBeTruthy();
 });
 
 it("does not render a challenge for an invalid step-up URL", async () => {
