@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Iterator
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -27,43 +28,61 @@ DOCUMENTS = (
 )
 
 
-def markdown_sections(text: str):
-    """Yield (heading, lines, historical) preserving nested heading ancestry."""
-    stack: list[tuple[int, str, bool]] = []
-    current: list[str] = []
-    current_heading = ""
-    current_historical = False
+class Section:
+    def __init__(self, level: int, title: str, historical: bool) -> None:
+        self.level = level
+        self.title = title
+        self.historical = historical
+        self.lines: list[str] = []
 
-    def flush():
-        return current_heading, list(current), current_historical
 
-    sections = []
+def markdown_sections(text: str) -> Iterator[Section]:
+    """Yield sections preserving nested heading ancestry and historical markers."""
+    stack: list[Section] = []
     for line in text.splitlines():
         heading = re.match(r"^(#{1,6})\s+(.*)$", line)
-        if heading:
-            if current_heading or current:
-                sections.append(flush())
-            level = len(heading.group(1))
-            title = heading.group(2).strip()
-            while stack and stack[-1][0] >= level:
-                stack.pop()
-            own_historical = bool(HISTORICAL_WORDS.search(title))
-            inherited = any(item[2] for item in stack)
-            stack.append((level, title, inherited or own_historical))
-            current_heading = title
-            current_historical = inherited or own_historical
-            current = []
-        else:
-            current.append(line)
-    if current_heading or current:
-        sections.append(flush())
+        if not heading:
+            if stack:
+                stack[-1].lines.append(line)
+            continue
+        level = len(heading.group(1))
+        title = heading.group(2).strip()
+        while stack and stack[-1].level >= level:
+            finished = stack.pop()
+            finished.historical = finished.historical or _marked_historical(finished.lines)
+            yield finished
+        inherited = any(section.historical for section in stack)
+        stack.append(Section(level, title, inherited or bool(HISTORICAL_WORDS.search(title))))
+    while stack:
+        finished = stack.pop()
+        finished.historical = finished.historical or _marked_historical(finished.lines)
+        yield finished
 
-    for heading, lines, historical in sections:
-        if not historical:
-            leading = "\n".join(line for line in lines[:6] if line.strip())
-            if HISTORICAL_WORDS.search(leading):
-                historical = True
-        yield heading, lines, historical
+
+def _marked_historical(lines: list[str]) -> bool:
+    leading = "\n".join(line for line in lines[:6] if line.strip())
+    return bool(HISTORICAL_WORDS.search(leading))
+
+
+def _line_problems(relative: str, heading: str, line: str) -> list[str]:
+    if HISTORICAL_WORDS.search(line):
+        return []
+    problems: list[str] = []
+    for pattern in HEAD_PATTERNS:
+        for match in pattern.finditer(line):
+            revision = match.group("rev")
+            if revision != SCHEMA_REVISION:
+                problems.append(
+                    f"{relative} [{heading}]: {revision} != {SCHEMA_REVISION}: {line.strip()}"
+                )
+    return problems
+
+
+def _active_text(relative: str) -> str:
+    sections = markdown_sections((ROOT / relative).read_text(encoding="utf-8"))
+    return "\n".join(
+        line for section in sections if not section.historical for line in section.lines
+    )
 
 
 def test_current_migration_head_is_the_alembic_head():
@@ -72,36 +91,18 @@ def test_current_migration_head_is_the_alembic_head():
     assert ScriptDirectory.from_config(cfg).get_heads() == [SCHEMA_REVISION]
 
 
-def test_active_documentation_uses_the_current_head_and_primary_upgrade_command():
+def test_active_documentation_matches_the_current_head():
     problems: list[str] = []
     for relative in DOCUMENTS:
         text = (ROOT / relative).read_text(encoding="utf-8")
-        for heading, lines, historical in markdown_sections(text):
-            if historical:
+        for section in markdown_sections(text):
+            if section.historical:
                 continue
-            for line in lines:
-                if HISTORICAL_WORDS.search(line):
-                    continue
-                for pattern in HEAD_PATTERNS:
-                    for match in pattern.finditer(line):
-                        revision = match.group("rev")
-                        if revision != SCHEMA_REVISION:
-                            problems.append(
-                                f"{relative} [{heading}]: {revision} != {SCHEMA_REVISION}: "
-                                f"{line.strip()}"
-                            )
+            for line in section.lines:
+                problems.extend(_line_problems(relative, section.title, line))
     assert problems == []
-    for relative in (
-        "README.md",
-        "docs/operations.md",
-        "docs/migration.md",
-    ):
-        active = "\n".join(
-            line
-            for _, lines, historical in markdown_sections(
-                (ROOT / relative).read_text(encoding="utf-8")
-            )
-            if not historical
-            for line in lines
-        )
-        assert "alembic upgrade head" in active
+
+
+def test_active_documentation_keeps_upgrade_head_as_primary_command():
+    for relative in ("README.md", "docs/operations.md", "docs/migration.md"):
+        assert "alembic upgrade head" in _active_text(relative)

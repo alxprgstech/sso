@@ -172,10 +172,12 @@ def test_health_routes_keep_their_own_503_contracts(failing_client):
 
 
 def test_database_connection_attempts_are_bounded_per_driver():
-    assert connect_args_for_database_url("postgresql+psycopg://user:pass@localhost/db") == {
-        "connect_timeout": 5
-    }
-    assert connect_args_for_database_url("postgresql+asyncpg://user:pass@localhost/db") == {
-        "timeout": 5
-    }
+    psycopg_url = (
+        "postgresql+psycopg://user:pass@localhost/db"  # pragma: allowlist secret -- synthetic URL
+    )
+    asyncpg_url = (
+        "postgresql+asyncpg://user:pass@localhost/db"  # pragma: allowlist secret -- synthetic URL
+    )
+    assert connect_args_for_database_url(psycopg_url) == {"connect_timeout": 5}
+    assert connect_args_for_database_url(asyncpg_url) == {"timeout": 5}
     assert connect_args_for_database_url("sqlite://") == {}
