@@ -1,5 +1,11 @@
 # Приёмка ALXPRGS SSO
 
+## SSO-AUDIT-BACKLOG-01 (этап 1/5) — локальная проверка 26.12.2026
+
+Ветка `new/sso-audit-backlog` от `origin/main` `ad327df`; code commit `68aeacd`, Draft PR #74. Реализованы Issues #48, #49, #50, #51, #57: безопасный JSON 503 для временной недоступности БД, устойчивость `AuthContext` к 5xx/network, канонизация email с миграцией `0017_canonical_email_uniqueness` и лимитами схем, актуализация migration head и docs-check. Матрица и доказательства — [docs/tasks/sso-audit-backlog/README.md](tasks/sso-audit-backlog/README.md) и [evidence.md](tasks/sso-audit-backlog/evidence.md), ADR-0040/0041, Playwright-скриншоты в `docs/tasks/sso-audit-backlog/screenshots/`.
+
+Локально: Ruff/format, mypy 86 files; unit 76/58/8; PostgreSQL новые 8 + recovery 1 + bootstrap/identity 9 + registration/email/privacy 4; migrations fresh/0016→0017/collision; frontend lint/typecheck/typecheck:tests/unit 20/components 85/build; Playwright 1 passed. Full hosted CI, merge, release, deploy и production не выполнялись; общая production-приёмка остаётся открытой и эти результаты её не подменяют.
+
 ## DEPLOY-EC2-01 — локальная проверка 25.10.2026
 
 Ветка `new/ec2-deployment`, рабочее дерево; это не опубликованный release и не remote CI.

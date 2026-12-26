@@ -959,6 +959,7 @@
       "base_revision": "ad327dfb4fb1519a1e41c4e9dd23bde0b038550e",
       "implementation_revision": "68aeacd2841bfb9465ae9f16fa493dccabbd100c",
       "issues": [48, 49, 50, 51, 57],
+      "pull_request": "https://github.com/alxprgstech/sso/pull/74",
       "acceptance_matrix": "docs/tasks/sso-audit-backlog/README.md",
       "evidence": "docs/tasks/sso-audit-backlog/evidence.md",
       "adrs": ["0040-transient-database-error-contract.md", "0041-canonical-email-identity.md"]

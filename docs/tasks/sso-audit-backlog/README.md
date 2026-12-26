@@ -1,6 +1,6 @@
 # SSO Audit Backlog — этап 1/5 (Issues #48, #49, #50, #51, #57)
 
-Ветка: `new/sso-audit-backlog` от актуального `origin/main` `ad327dfb4fb1519a1e41c4e9dd23bde0b038550e`; реализация — commit `68aeacd2841bfb9465ae9f16fa493dccabbd100c`.
+Ветка: `new/sso-audit-backlog` от актуального `origin/main` `ad327dfb4fb1519a1e41c4e9dd23bde0b038550e`; реализация — commit `68aeacd2841bfb9465ae9f16fa493dccabbd100c`; накопительный Draft PR — https://github.com/alxprgstech/sso/pull/74.
 Этап 1 закрывает пять Issues аудита; остальные Issues накопительного Draft PR (#45, #47–#70) остаются на следующие этапы.
 
 ## Матрица приёмки этапа 1
