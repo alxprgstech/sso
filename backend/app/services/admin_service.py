@@ -7,11 +7,12 @@ from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.config import get_settings
 from app.core.exceptions import AuthorizationException
+from app.core.identity import canonical_email, validate_email, validate_username
 from app.core.rbac import ROLE_ADMIN, ROLE_USER, ensure_not_last_admin, lock_admin_invariant
 from app.core.security import async_hash_password, generate_random_token
 from app.core.urls import validate_redirect
-from app.config import get_settings
 from app.models.audit import AuditEvent
 from app.models.oidc import OIDCClient, OIDCRedirectUri
 from app.models.session import Session
@@ -95,16 +96,25 @@ class AdminService:
         is_superuser: bool = False,
         admin_user_id: uuid.UUID | None = None,
     ) -> User:
-        # Проверка уникальности
-        stmt = select(User).where((User.username == username) | (User.email == email))
+        try:
+            clean_username = validate_username(username)
+            clean_email = validate_email(email)
+        except ValueError as error:
+            raise AuthorizationException(str(error)) from None
+        # Username stays case-sensitive for login, but claims remain unambiguous;
+        # email is the single canonical lowercase identity.
+        stmt = select(User).where(
+            (func.lower(User.username) == clean_username.lower())
+            | (func.lower(User.email) == clean_email)
+        )
         existing = (await db.execute(stmt)).scalar_one_or_none()
         if existing:
             raise AuthorizationException("Пользователь с таким именем или email уже существует")
 
         user = User(
             id=uuid.uuid4(),
-            username=username.strip(),
-            email=email.strip().lower(),
+            username=clean_username,
+            email=clean_email,
             is_active=True,
             is_superuser=is_superuser,
             email_verified=False,
@@ -143,7 +153,7 @@ class AdminService:
             db,
             event_type="user_created",
             user_id=admin_user_id,
-            details={"created_user_id": str(user.id), "username": username},
+            details={"created_user_id": str(user.id), "username": clean_username},
         )
 
         return await AdminService.get_user_by_id(db, user.id)  # type: ignore
@@ -175,20 +185,33 @@ class AdminService:
                 await ensure_not_last_admin(db, user.id)
 
         must_revoke_sessions = False
-        if email is not None and email.strip().lower() != user.email:
-            from app.services.notification_service import enqueue
+        if email is not None:
+            try:
+                clean_email = validate_email(email)
+            except ValueError as error:
+                raise AuthorizationException(str(error)) from None
+            if clean_email != canonical_email(user.email):
+                duplicate = await db.scalar(
+                    select(User.id).where(
+                        func.lower(User.email) == clean_email,
+                        User.id != user.id,
+                    )
+                )
+                if duplicate is not None:
+                    raise AuthorizationException("Пользователь с таким email уже существует")
+                from app.services.notification_service import enqueue
 
-            enqueue(db, user, "email_changed")
-            user.email = email.strip().lower()
-            user.email_verified = False
-            must_revoke_sessions = True
-            await AuditService.log_event(
-                db,
-                event_type="admin_email_changed",
-                user_id=current_admin.id,
-                details={"target_user_id": str(user.id)},
-                commit=False,
-            )
+                enqueue(db, user, "email_changed")
+                user.email = clean_email
+                user.email_verified = False
+                must_revoke_sessions = True
+                await AuditService.log_event(
+                    db,
+                    event_type="admin_email_changed",
+                    user_id=current_admin.id,
+                    details={"target_user_id": str(user.id)},
+                    commit=False,
+                )
 
         if is_active is not None and is_active != user.is_active:
             user.is_active = is_active

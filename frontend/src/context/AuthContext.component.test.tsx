@@ -1,0 +1,182 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AuthProvider, useAuth } from "./AuthContext";
+import { SessionNotice } from "../components/SessionNotice";
+import type { Capabilities, UserProfile } from "../types/api";
+
+const apiMock = vi.hoisted(() => ({
+  getCapabilities: vi.fn(),
+  getMe: vi.fn(),
+  login: vi.fn(),
+  logout: vi.fn(),
+}));
+
+vi.mock("../api/client", () => ({ api: apiMock }));
+
+const capabilities: Capabilities = {
+  totp_enabled: false,
+  passkey_enabled: false,
+  recovery_codes_enabled: false,
+  email_verification_enabled: true,
+  require_verified_email: false,
+  external_step_up_enabled: false,
+  admin_mfa_required: false,
+  registration_mode: "closed",
+};
+
+const admin: UserProfile = {
+  id: "synthetic-admin",
+  username: "admin_test",
+  email: "admin@example.test",
+  is_active: true,
+  is_superuser: true,
+  email_verified: true,
+  roles: ["admin"],
+  has_totp: false,
+  has_passkey: false,
+  created_at: "2026-01-01T00:00:00Z",
+  legal_acceptance_required: false,
+  deletion_pending: false,
+  session_purpose: "full",
+};
+
+function Probe() {
+  const { user, sessionError, sessionRetrying, refreshUser, login } =
+    useAuth();
+  return (
+    <div>
+      <span data-testid="user">{user?.username ?? "anonymous"}</span>
+      <span data-testid="error">{sessionError ?? "none"}</span>
+      <span data-testid="retrying">{String(sessionRetrying)}</span>
+      <button type="button" onClick={() => void refreshUser()}>
+        Обновить
+      </button>
+      <button type="button" onClick={() => void login("admin_test", "pw")}>
+        Войти в тесте
+      </button>
+    </div>
+  );
+}
+
+function renderProvider() {
+  return render(
+    <AuthProvider>
+      <SessionNotice />
+      <Probe />
+    </AuthProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  apiMock.getCapabilities.mockResolvedValue(capabilities);
+  apiMock.getMe.mockRejectedValue({ status: 401 });
+  apiMock.logout.mockResolvedValue(undefined);
+});
+
+afterEach(cleanup);
+
+describe("AuthContext session resilience", () => {
+  it("keeps the current user on 503 and retries without a reload", async () => {
+    apiMock.getMe.mockResolvedValue(admin);
+    renderProvider();
+    await waitFor(() =>
+      expect(screen.getByTestId("user").textContent).toBe("admin_test"),
+    );
+
+    apiMock.getMe.mockRejectedValueOnce({ status: 503 });
+    fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("error").textContent).toContain("503"),
+    );
+    expect(screen.getByTestId("user").textContent).toBe("admin_test");
+    expect(screen.getByRole("alert").textContent).toContain("Сессия сохранена");
+
+    const updated = { ...admin, username: "admin_restored" };
+    apiMock.getMe.mockResolvedValueOnce(updated);
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("user").textContent).toBe("admin_restored"),
+    );
+    expect(screen.getByTestId("error").textContent).toBe("none");
+    expect(screen.queryByTestId("session-error")).toBeNull();
+  });
+
+  it("clears the user only on an explicit 401", async () => {
+    apiMock.getMe.mockResolvedValue(admin);
+    renderProvider();
+    await waitFor(() =>
+      expect(screen.getByTestId("user").textContent).toBe("admin_test"),
+    );
+
+    apiMock.getMe.mockRejectedValueOnce({ status: 401 });
+    fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("user").textContent).toBe("anonymous"),
+    );
+    expect(screen.getByTestId("error").textContent).toBe("none");
+    expect(screen.queryByTestId("session-error")).toBeNull();
+  });
+
+  it("preserves the user and explains network and 403 failures", async () => {
+    apiMock.getMe.mockResolvedValue(admin);
+    renderProvider();
+    await waitFor(() =>
+      expect(screen.getByTestId("user").textContent).toBe("admin_test"),
+    );
+
+    apiMock.getMe.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("error").textContent).toContain(
+        "связаться с сервером",
+      ),
+    );
+    expect(screen.getByTestId("user").textContent).toBe("admin_test");
+
+    apiMock.getMe.mockRejectedValueOnce({ status: 403 });
+    fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("error").textContent).toContain("403"),
+    );
+    expect(screen.getByTestId("user").textContent).toBe("admin_test");
+  });
+
+  it("shows retry on an initial outage and recovers the application state", async () => {
+    apiMock.getMe.mockRejectedValueOnce({ status: 503 });
+    renderProvider();
+    await waitFor(() =>
+      expect(screen.getByTestId("error").textContent).toContain("503"),
+    );
+    expect(screen.getByTestId("user").textContent).toBe("anonymous");
+
+    apiMock.getMe.mockResolvedValueOnce(admin);
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("user").textContent).toBe("admin_test"),
+    );
+    expect(screen.getByTestId("error").textContent).toBe("none");
+  });
+
+  it("keeps the login response user when the immediate /me refresh fails transiently", async () => {
+    apiMock.login.mockResolvedValue({
+      status: "ok",
+      csrf_token: "synthetic-csrf",
+      user: admin,
+    });
+    apiMock.getMe
+      .mockRejectedValueOnce({ status: 401 })
+      .mockRejectedValueOnce({ status: 503 });
+    renderProvider();
+    await waitFor(() =>
+      expect(screen.getByTestId("user").textContent).toBe("anonymous"),
+    );
+    expect(screen.getByTestId("error").textContent).toBe("none");
+
+    fireEvent.click(screen.getByRole("button", { name: "Войти в тесте" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("user").textContent).toBe("admin_test"),
+    );
+    expect(screen.getByTestId("error").textContent).toContain("503");
+  });
+});

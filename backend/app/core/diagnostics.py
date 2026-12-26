@@ -8,6 +8,7 @@ request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
 CODES = {
     "http_request": {"success", "client_rejected", "server_failed"},
     "database_readiness": {"database_unavailable", "ready"},
+    "database_request": {"database_unavailable"},
     "privacy_maintenance": {"completed", "database_unavailable"},
     "email_delivery": {
         "credentials_unavailable",

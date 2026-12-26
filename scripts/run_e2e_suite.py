@@ -95,7 +95,15 @@ def browser_profiles(suite: str, base_env: dict[str, str]) -> list[BrowserProfil
         (
             "default-off",
             ("sso", "all"),
-            ("sso", "multi_client_sso", "protocol_lifecycle", "telemetry", "privacy", "appearance"),
+            (
+                "sso",
+                "multi_client_sso",
+                "protocol_lifecycle",
+                "telemetry",
+                "privacy",
+                "appearance",
+                "session-resilience",
+            ),
         ),
         ("enabled", ("passkey", "all"), ("passkey", "totp", "telemetry", "privacy")),
     )

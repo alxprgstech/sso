@@ -196,7 +196,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 name="username"
                 autoComplete="username"
                 required
-                maxLength={64}
+                maxLength={255}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="user@alxprgs.tech"

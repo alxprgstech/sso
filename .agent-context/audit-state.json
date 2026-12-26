@@ -5,7 +5,7 @@
   "source_revision": "1e2a216cfcdc44cbb232dd5ca7ca4c9de33ebd5f",
   "source_branch": "main",
   "product_version": "0.3.0",
-  "migration_head": "0016_session_assurance",
+  "migration_head": "0017_canonical_email_uniqueness",
   "branch": "agent/comprehensive-sso-context-audit",
   "started_at": "2026-12-16T00:00:00+03:00",
   "baseline": {

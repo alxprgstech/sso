@@ -257,10 +257,10 @@ erDiagram
 
 `deletion_authorizations` связаны FK CASCADE с user/session: hash unique, action request/cancel, stage factor/authorized, expires_at, failed_attempts 0..5, bound WebAuthn challenge. `totp_credentials.last_verified_step` защищает от повтора OTP через FOR UPDATE. `privacy_rate_windows` хранит HMAC ключ bucket/IP либо user UUID и краткое окно, без raw identity; counters атомарны и не зависят от аудита. `deleted_subjects` без user FK хранит только subject UUID и deleted_at (служебные id/created_at), retention 30 дней.
 
-При erasure PostgreSQL CASCADE удаляет credentials/roles/sessions/codes/refresh/consents/permissions. Связанные audit rows очищаются в той же транзакции. Account row lock предшествует token row locks; общий admin advisory lock согласует удаление/блокировку/роли, worker owner lock допускает одного обработчика за tick. Схема rollback не восстанавливает ранее очищенные geo/UA/PII.
+При erasure PostgreSQL CASCADE удаляет credentials/roles/sessions/codes/refresh/consents/permissions. Связанные audit rows очищаются в той же транзакции, включая исторические identifier/username в любом регистре, pending registrations с тем же каноническим email и username. Account row lock предшествует token row locks; общий admin advisory lock согласует удаление/блокировку/роли, worker owner lock допускает одного обработчика за tick. Схема rollback не восстанавливает ранее очищенные geo/UA/PII.
 
 
-## Security lifecycle — миграции0005…0010
+## Security lifecycle — исторические миграции 0005…0010
 
 Актуализация: 2026-10-04T14:05:32.539979+03:00, Codex. Диаграмма выше описывает основные сущности, а не полную DDL; точный источник — `backend/app/models` и Alembic. Real PostgreSQL autogenerate comparison проверяет их совпадение. Служебный `test_database_marker` не является application model и существует только в явно выделенной тестовой БД.
 
@@ -277,8 +277,8 @@ erDiagram
 | `oidc_clients.allowed_scopes` | Сохранённый набор отдельно от ролей; default `openid profile email`, issuer проверяет подмножество и подавляет лишние claims |
 | `privacy_rate_windows` | Общая PostgreSQL инфраструктура quotas с отдельными namespaces/HMAC identifiers; DB timestamp и атомарный counter, независимый quota commit до expensive Argon2 |
 
-Email verification привязана к точному адресу и revision. Pending user change не меняет прежний подтверждённый адрес до атомарного подтверждения; admin email change сразу очищает verified и прежние challenges. Уникальность адреса защищена PostgreSQL, concurrent collision возвращает безопасный отказ. Процедура перехода схемы и отдельных ролей — [migration](migration.md), [operations](operations.md).
+Email verification привязана к точному адресу и revision. Email хранится и ищется в канонической форме `strip().lower()` во всех путях; PostgreSQL дополнительно удерживает функциональный уникальный индекс `uq_users_email_lower` на `lower(email)` (миграция `0017_canonical_email_uniqueness`). Username остаётся регистрозависимым для входа и точного совпадения; bootstrap/admin/registration используют общую валидацию. Pending user change не меняет прежний подтверждённый адрес до атомарного подтверждения; admin email change сразу очищает verified и прежние challenges. Уникальность адреса защищена PostgreSQL, concurrent collision возвращает безопасный отказ. Процедура перехода схемы и отдельных ролей — [migration](migration.md), [operations](operations.md).
 
 ## Полнота модели
 
-Диаграмма основных сущностей не заменяет DDL. Перечень — backend/app/models и Alembic migrations, head 0015_external_step_up. pending_registrations предшествуют users; email_verification_tokens обслуживают существующие аккаунты. Дополнительные таблицы: authentication_steps, security_authorizations, external_step_up_requests, webauthn_challenges, legal_acceptances, deletion_authorizations, deleted_subjects, privacy_rate_windows. DDL drift проверяется на PostgreSQL, не статической сверкой.
+Диаграмма основных сущностей не заменяет DDL. Перечень — backend/app/models и Alembic migrations, head `0017_canonical_email_uniqueness` (источник истины — `database_policy.SCHEMA_REVISION`; основная команда — `alembic upgrade head`). pending_registrations предшествуют users; email_verification_tokens обслуживают существующие аккаунты. Дополнительные таблицы: authentication_steps, security_authorizations, external_step_up_requests, webauthn_challenges, legal_acceptances, deletion_authorizations, deleted_subjects, privacy_rate_windows. DDL drift проверяется на PostgreSQL, не статической сверкой.
