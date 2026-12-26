@@ -18,25 +18,33 @@ depends_on = None
 
 def upgrade() -> None:
     connection = op.get_bind()
-    collisions = connection.execute(
+    # Keep the preflight and rewrite in the same writer fence. Counts suffice:
+    # never fetch or print raw addresses or complete per-account ID arrays.
+    connection.execute(
         sa.text(
-            """
-            SELECT lower(btrim(email)) AS canonical_email,
-                   array_agg(id::text ORDER BY id::text) AS user_ids
-            FROM users
-            GROUP BY lower(btrim(email))
-            HAVING count(*) > 1
-            ORDER BY canonical_email
-            """
+            "LOCK TABLE users, pending_registrations, email_verification_tokens IN SHARE ROW EXCLUSIVE MODE"
         )
-    ).all()
-    if collisions:
-        total = sum(len(row.user_ids) for row in collisions)
-        raise RuntimeError(
-            "Canonical email migration detected "
-            f"{len(collisions)} collision group(s) covering {total} users; "
-            "resolve case-variant duplicate emails manually; no accounts were changed"
-        )
+    )
+    for table in ("users", "pending_registrations"):
+        # Both tables have an email uniqueness constraint before this migration.
+        groups, affected = connection.execute(
+            sa.text(
+                f"""
+                SELECT count(*), coalesce(sum(group_size), 0)
+                FROM (
+                    SELECT count(*) AS group_size
+                    FROM {table}
+                    GROUP BY lower(btrim(email))
+                    HAVING count(*) > 1
+                ) AS collisions
+                """
+            )
+        ).one()
+        if groups:
+            raise RuntimeError(
+                f"Canonical email migration detected {groups} collision group(s) in {table} "
+                f"covering {affected} rows; resolve duplicate emails manually; no rows were changed"
+            )
     for table in ("users", "pending_registrations", "email_verification_tokens"):
         connection.execute(
             sa.text(

@@ -29,10 +29,13 @@ from app.models.session import Session
 from app.models.user import User
 from app.schemas.oidc import TokenResponse, UserInfoResponse
 from app.services.audit_service import AuditService
+from app.services.oidc_scope import canonical_scope
 from app.services.security_state import require_account_access, revision
 from app.services.session_assurance import (
+    amr_for_method,
     assurance_acr,
     roles_for_token,
+    session_is_mfa_assured,
     split_amr,
     userinfo_roles,
 )
@@ -108,8 +111,7 @@ class OIDCService:
 
         from app.services.privacy_service import require_access
 
-        if not set(scope.split()) <= set((client.allowed_scopes or "openid profile email").split()):
-            raise OAuthErrorException("invalid_scope", "Scope не разрешён для этого клиента", 400)
+        scope = canonical_scope(scope, client.allowed_scopes)
 
         current = await db.scalar(
             select(User)
@@ -124,14 +126,20 @@ class OIDCService:
         mfa_verified = False
         amr = "pwd"
         if session_id is not None:
+            now = datetime.now(timezone.utc)
             session = await db.scalar(
-                select(Session).where(
+                select(Session)
+                .where(
                     Session.id == session_id,
                     Session.user_id == current.id,
                     Session.security_revision == revision(current),
-                    Session.purpose.in_(("full", "admin_mfa_enrollment")),
-                    Session.expires_at > datetime.now(timezone.utc),
+                    Session.purpose == "full",
+                    Session.expires_at > now,
+                    Session.last_activity_at
+                    >= now - timedelta(seconds=settings.SESSION_IDLE_TIMEOUT_SECONDS),
                 )
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
             if session is None:
                 raise OAuthErrorException(
@@ -140,8 +148,11 @@ class OIDCService:
             auth_time = session.auth_time
             # Snapshot assurance now.  A later refresh never gains privileges
             # that this authorization code did not hold.
-            mfa_verified = bool(session.mfa_verified)
-            amr = session.amr or "pwd"
+            mfa_verified = session_is_mfa_assured(session)
+            if mfa_verified:
+                amr = amr_for_method(
+                    session.mfa_method, password_used="pwd" in split_amr(session.amr)
+                )
 
         raw_code = generate_random_token(32)
         code_hash = hash_token(raw_code)
@@ -414,9 +425,10 @@ class OIDCService:
         mfa_verified: bool = False,
         amr: str = "pwd",
     ) -> TokenResponse:
-        granted_scopes = set(scope_to_list(scope))
-        if not granted_scopes <= set((client.allowed_scopes or "openid profile email").split()):
-            raise OAuthErrorException("invalid_scope", "Scope не разрешён для этого клиента", 400)
+        # Revalidate stored grants at exchange and rotation as client policy may
+        # have changed, and older rows can contain noncanonical ASCII spaces.
+        scope = canonical_scope(scope, client.allowed_scopes)
+        granted_scopes = set(scope.split(" "))
         from app.services.privacy_service import has_current_acceptance
 
         current = await db.scalar(

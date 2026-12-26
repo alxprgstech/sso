@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { StepUpPage } from "./StepUpPage";
 
 const apiMock = vi.hoisted(() => ({
@@ -252,4 +252,28 @@ it("shows passkey immediately for a plan without password", async () => {
     screen.getByRole("button", { name: /Использовать Passkey/ }),
   ).toBeTruthy();
   expect(screen.getByText(/Шаг 1 из 1/)).toBeTruthy();
+});
+
+
+it("keeps a late response from a previous URL out of the active transaction", async () => {
+  const second = "another_synthetic_transaction_1234";
+  const sample = details([{ id: "password", label: "Пароль", methods: ["password"] }]);
+  let release!: (value: typeof sample) => void;
+  apiMock.getStepUpRequest.mockImplementation((token: string) =>
+    token === TOKEN
+      ? new Promise<typeof sample>((resolve) => { release = resolve; })
+      : Promise.resolve({ ...sample, client_name: "Current RP" }),
+  );
+  render(
+    <MemoryRouter initialEntries={[`/step-up/${TOKEN}`]}>
+      <Link to={`/step-up/${second}`}>Другой запрос</Link>
+      <Routes><Route path="/step-up/:token" element={<StepUpPage />} /></Routes>
+    </MemoryRouter>,
+  );
+  await waitFor(() => expect(apiMock.getStepUpRequest).toHaveBeenCalledWith(TOKEN));
+  fireEvent.click(screen.getByText("Другой запрос"));
+  expect(await screen.findByText("Current RP")).toBeTruthy();
+  await act(async () => release({ ...sample, client_name: "Previous RP" }));
+  expect(screen.queryByText("Previous RP")).toBeNull();
+  expect(screen.getByText("Current RP")).toBeTruthy();
 });

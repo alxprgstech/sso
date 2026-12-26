@@ -1,0 +1,341 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALXPRGS signed-claim profile v1 (verified payload; not a signature validator)",
+  "type": "object",
+  "required": [
+    "iss",
+    "sub",
+    "aud",
+    "exp",
+    "iat",
+    "token_use"
+  ],
+  "properties": {
+    "iss": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "sub": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "aud": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true
+        }
+      ]
+    },
+    "exp": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "iat": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "nbf": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "auth_time": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "nonce": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "jti": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "roles": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "preferred_username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "email": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "email_verified": {
+      "type": "boolean"
+    },
+    "token_use": {
+      "enum": [
+        "access_token",
+        "id_token",
+        "mfa_step",
+        "external_step_up_proof"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "token_use": {
+            "enum": [
+              "access_token",
+              "id_token"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "amr": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "pwd",
+                "otp",
+                "hwk",
+                "mfa"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true
+          },
+          "acr": {
+            "enum": [
+              "urn:alxprgs:acr:pwd",
+              "urn:alxprgs:acr:mfa"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "token_use": {
+            "enum": [
+              "access_token"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "scope"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+(?: [\\x21\\x23-\\x5b\\x5d-\\x7e]+)*$"
+          },
+          "security_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "token_use": {
+            "enum": [
+              "external_step_up_proof"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "transaction_id",
+          "action",
+          "payload_hash",
+          "acr",
+          "amr",
+          "nonce",
+          "auth_time",
+          "jti",
+          "security_revision"
+        ],
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "action": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,63}$"
+          },
+          "payload_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "acr": {
+            "enum": [
+              "reauth_basic",
+              "reauth_mfa",
+              "reauth_strict",
+              "reauth_password_mfa"
+            ]
+          },
+          "amr": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "pwd",
+                "otp",
+                "hwk"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "uniqueItems": true
+          },
+          "security_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "token_use": {
+            "enum": [
+              "mfa_step"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "purpose",
+          "methods",
+          "security_revision"
+        ],
+        "properties": {
+          "purpose": {
+            "const": "mfa_step"
+          },
+          "methods": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "enum": [
+                "totp",
+                "passkey",
+                "recovery_code"
+              ]
+            }
+          },
+          "security_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "token_use": {
+            "enum": [
+              "access_token",
+              "mfa_step",
+              "external_step_up_proof"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aud": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "token_use": {
+            "enum": [
+              "id_token"
+            ]
+          }
+        }
+      },
+      "then": {
+        "if": {
+          "properties": {
+            "aud": {
+              "type": "array",
+              "minItems": 2
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "azp"
+          ],
+          "properties": {
+            "azp": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "token_use": {
+            "const": "id_token"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "security_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  ]
+}

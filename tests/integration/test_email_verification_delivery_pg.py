@@ -191,3 +191,25 @@ async def test_public_success_uses_same_neutral_message_as_unknown(
     assert await token_count(pg_session, user.id) == 1
     assert await audit_count(pg_session, "email_verification_requested", user.id) == 1
     assert await audit_count(pg_session, "email_delivery_failed", user.id) == 0
+
+
+async def test_public_request_for_inactive_unverified_account_is_neutral(
+    pg_session, pg_client: httpx.AsyncClient, monkeypatch
+):
+    user = await add_unverified_user(pg_session, "inactive_mail", "inactive_mail@example.test")
+    user.is_active = False
+    await pg_session.commit()
+    deliveries = []
+
+    async def record_delivery(message, settings):
+        deliveries.append(message)
+
+    monkeypatch.setattr(mfa_service, "deliver_message", record_delivery)
+    inactive = await pg_client.post("/api/v1/mfa/email/request", json={"email": user.email})
+    missing = await pg_client.post(
+        "/api/v1/mfa/email/request", json={"email": "missing@example.test"}
+    )
+    assert inactive.status_code == missing.status_code == 200
+    assert inactive.json() == missing.json() == {"status": "ok", "message": NEUTRAL_MESSAGE}
+    assert not deliveries
+    assert await token_count(pg_session, user.id) == 0

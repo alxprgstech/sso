@@ -950,6 +950,12 @@
     ]
   },
   "extensions": {
+    "sdk_contract": {
+      "version": "1",
+      "spec": "spec/sdk/README.md",
+      "vectors": "vectors/v1/cases.json",
+      "compatibility": "spec/sdk/compatibility.md"
+    },
     "repository_url": "https://github.com/alxprgstech/sso",
     "product_version": "0.3.0",
     "migration_head": "0017_canonical_email_uniqueness",

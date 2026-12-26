@@ -463,7 +463,7 @@ def test_sdk_verify_access_token_enforces_aud_and_token_use():
     # 5. Проверка истечения предельного срока устаревания кэша (max_stale_seconds)
     from alxprgs_sso.exceptions import ConfigurationError
 
-    sso._jwks_expires_at = time.time() - 1000  # Давно просрочен
+    sso._jwks_expires_at = time.monotonic() - 1000  # Давно просрочен
     sso.max_stale_seconds = 300  # Допустимо только 300 секунд устаревания
 
     def mock_fail(*args, **kwargs):

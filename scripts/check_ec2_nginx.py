@@ -53,7 +53,10 @@ def main():
     state.mkdir()
     state.chmod(0o711)
     (Path("/var/www/alxprgs-sso")).mkdir()
-    Path("/var/www/alxprgs-sso/maintenance.html").write_text("maintenance")
+    template = Path("/check/ec2/maintenance.html").read_bytes()
+    (release / "public/maintenance.html").write_bytes(template)
+    # A legacy bootstrap page must not mask a newly installed release.
+    Path("/var/www/alxprgs-sso/maintenance.html").write_text("old maintenance")
     challenge = Path("/var/www/letsencrypt/.well-known/acme-challenge")
     challenge.mkdir(parents=True)
     (challenge / "probe").write_text("acme challenge")
@@ -64,6 +67,18 @@ def main():
 
     class Backend(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/privacy"):
+                if self.headers.get("Accept") == "text/markdown":
+                    assert "Cookie" not in self.headers and "Authorization" not in self.headers
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(b"# Public fixture")
+                else:
+                    self.send_response(200)
+                    self.send_header("X-Accel-Redirect", "/index.html")
+                    self.end_headers()
+                return
             payload = json.dumps(dict(self.headers)).encode()
             self.send_response(200)
             self.end_headers()
@@ -105,13 +120,39 @@ def main():
         assert headers["X-Forwarded-Proto"] == "https"
         assert headers["Host"] == "auth.alxprgs.tech"
         assert "Forwarded" not in headers and "X-ALX-Geo-City" not in headers
+    for path, accept, expected in (
+        ("/privacy", "text/markdown", b"# Public fixture"),
+        ("/privacy", "text/html", b"synthetic frontend"),
+        ("/privacy?ai_mode=off", "*/*", b"synthetic frontend"),
+    ):
+        public = urllib.request.Request(
+            "https://auth.alxprgs.tech" + path,
+            headers={
+                "Accept": accept,
+                "Cookie": "example=test-only",
+                "Authorization": "Bearer example",
+            },
+        )
+        with opener.open(public) as response:
+            assert response.headers["Vary"] == "Accept"
+            assert response.read() == expected
     (state / "maintenance").touch()
-    for path in ("/", "/api/check", "/health/ready", "/build-info.json"):
+    for path in (
+        "/",
+        "/api/check",
+        "/oauth/authorize",
+        "/privacy?ai_mode=1",
+        "/health/ready",
+        "/build-info.json",
+    ):
         try:
             opener.open("https://auth.alxprgs.tech" + path)
             raise AssertionError("maintenance bypass")
         except urllib.error.HTTPError as error:
-            assert error.code == 503 and error.read() == b"maintenance"
+            assert error.code == 503 and error.read() == template
+            assert error.headers["Cache-Control"] == "no-store"
+            assert "sha256-" in error.headers["Content-Security-Policy"]
+            assert error.headers["X-Content-Type-Options"] == "nosniff"
     with opener.open("http://auth.alxprgs.tech/.well-known/acme-challenge/probe") as response:
         assert response.read() == b"acme challenge"
     (state / "maintenance").unlink()

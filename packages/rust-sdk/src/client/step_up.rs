@@ -1,0 +1,223 @@
+//! Hosted challenge lifecycle and RP-owned storage.
+use super::*;
+impl SsoClient {
+    async fn step_post(&self, path: &str, data: Value) -> R<Value> {
+        let secret = self.cfg().secret.as_ref().ok_or(SsoError::Configuration)?;
+        let req = self
+            .0
+            .http
+            .post(self.path(path))
+            .basic_auth(&self.cfg().client_id, Some(secret.expose()))
+            .json(&data);
+        let (status, bytes) = self.request(req).await?;
+        let v: Value = serde_json::from_slice(&bytes).map_err(|_| SsoError::Protocol)?;
+        if matches!(status, 200 | 201) {
+            return Ok(v);
+        }
+        let code = v["error"]
+            .as_str()
+            .or_else(|| v["detail"]["error"].as_str());
+        Err(match (code, status) {
+            (Some("proof_replayed"), _) => SsoError::StepUpReplay,
+            (Some("step_up_expired" | "proof_expired"), _) | (_, 410) => SsoError::StepUpExpired,
+            (
+                Some(
+                    "step_up_policy_denied"
+                    | "assurance_unavailable"
+                    | "step_up_factor_unavailable"
+                    | "step_up_method_not_allowed",
+                ),
+                _,
+            ) => SsoError::StepUpPolicy,
+            (Some("step_up_not_enabled" | "feature_disabled" | "step_up_client_inactive"), _)
+            | (_, 404) => SsoError::StepUpUnavailable,
+            (_, 401) => SsoError::StepUpAuthentication,
+            _ => SsoError::Protocol,
+        })
+    }
+    /// Create an external, hosted, one-time action challenge for a confidential RP.
+    pub async fn create_step_up(&self, action: StepUpAction<'_>) -> R<StepUpRequest> {
+        let StepUpAction {
+            subject,
+            action,
+            payload_hash,
+            assurance,
+            description,
+            redirect_uri,
+            ttl_seconds,
+        } = action;
+        self.redirect(redirect_uri)?;
+        let subject = uuid::Uuid::parse_str(subject)
+            .map_err(|_| SsoError::Configuration)?
+            .to_string();
+        if !verify::valid_action(action)
+            || !verify::valid_digest(payload_hash)
+            || !matches!(
+                assurance,
+                "reauth_basic" | "reauth_mfa" | "reauth_strict" | "reauth_password_mfa"
+            )
+            || description.is_empty()
+            || description.chars().count() > 280
+            || description.trim() != description
+            || description
+                .chars()
+                .any(|c| c.is_control() || c == '<' || c == '>')
+            || !(30..=300).contains(&ttl_seconds)
+        {
+            return Err(SsoError::Configuration);
+        }
+        let state = random()?;
+        let nonce = random()?;
+        let verifier = random()?;
+        let v=self.step_post("/api/v1/step-up/requests",json!({"subject":subject,"action":action,"payload_hash":payload_hash,"assurance":assurance,"description":description,"redirect_uri":redirect_uri,"state":state.expose(),"nonce":nonce.expose(),"code_challenge":B64.encode(Sha256::digest(verifier.expose().as_bytes())),"code_challenge_method":"S256","ttl_seconds":ttl_seconds})).await?;
+        let request_token = v["request_token"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 256
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+            })
+            .ok_or(SsoError::Protocol)?;
+        let url = parse(v["authorization_url"].as_str().ok_or(SsoError::Protocol)?)
+            .map_err(|_| SsoError::Protocol)?;
+        if url.origin() != self.cfg().frontend.origin()
+            || url.path() != format!("/step-up/{request_token}")
+            || url.query().is_some()
+            || v["action"] != action
+            || v["payload_hash"] != payload_hash
+            || v["assurance"] != assurance
+        {
+            return Err(SsoError::StepUpBinding);
+        }
+        let expires_at = time::OffsetDateTime::parse(
+            v["expires_at"].as_str().ok_or(SsoError::Protocol)?,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .map_err(|_| SsoError::Protocol)?
+        .unix_timestamp();
+        let now = verify::now()?;
+        let expires_at = u64::try_from(expires_at)
+            .map_err(|_| SsoError::StepUpExpired)?
+            .min(now + u64::from(ttl_seconds));
+        if expires_at <= now {
+            return Err(SsoError::StepUpExpired);
+        }
+        Ok(StepUpRequest {
+            url: url.as_str().to_owned().into(),
+            state,
+            verifier,
+            redirect: redirect_uri.into(),
+            binding: StepUpBinding {
+                subject,
+                action: action.into(),
+                payload_hash: payload_hash.into(),
+                assurance: assurance.into(),
+                nonce,
+            },
+            expires_at,
+            issuer: self.cfg().issuer.clone(),
+            client_id: self.cfg().client_id.clone(),
+        })
+    }
+    /// Redeem a proof once at the provider, then validate its signed, transaction-bound claims.
+    /// The RP must atomically consume its own browser-bound action record as well.
+    pub async fn redeem_step_up(
+        &self,
+        code: &SecretString,
+        callback_state: &str,
+        flow: StepUpRequest,
+    ) -> R<StepUpProofClaims> {
+        if flow.issuer != self.cfg().issuer
+            || flow.client_id != self.cfg().client_id
+            || !verify::same(flow.state.expose(), callback_state)
+        {
+            return Err(SsoError::StepUpBinding);
+        }
+        if verify::now()? >= flow.expires_at {
+            return Err(SsoError::StepUpExpired);
+        }
+        let v=self.step_post("/api/v1/step-up/redeem",json!({"code":code.expose(),"code_verifier":flow.verifier.expose(),"redirect_uri":flow.redirect})).await?;
+        let proof = v["proof"]
+            .as_str()
+            .ok_or(SsoError::StepUpBinding)?
+            .to_owned()
+            .into();
+        self.validate_step_up_proof(&proof, &flow.binding).await
+    }
+}
+impl StepUpRequest {
+    /// Persist only in the RP's protected, one-time server-side store. This serialized
+    /// value contains credentials: never put it in cookies, links, or application logs.
+    pub fn to_server_record(&self) -> SecretString {
+        json!({"v":1,"url":self.url.expose(),"state":self.state.expose(),"verifier":self.verifier.expose(),"redirect":self.redirect,"issuer":self.issuer,"client_id":self.client_id,"subject":self.binding.subject,"action":self.binding.action,"payload_hash":self.binding.payload_hash,"assurance":self.binding.assurance,"nonce":self.binding.nonce.expose(),"exp":self.expires_at}).to_string().into()
+    }
+    /// Hosted request token. Only this part and the public hosted URL may be sent to a browser.
+    pub fn request_token(&self) -> &str {
+        self.url.expose().rsplit('/').next().unwrap_or("")
+    }
+}
+impl SsoClient {
+    /// Restore a protected RP-owned record, never browser-supplied JSON. Binding to the
+    /// logged-in RP subject is mandatory. Consume the RP record once before redemption.
+    pub fn restore_step_up(
+        &self,
+        record: &SecretString,
+        expected_subject: &str,
+    ) -> R<StepUpRequest> {
+        let fail = SsoError::StepUpBinding;
+        if record.expose().len() > 8192 {
+            return Err(fail);
+        }
+        let v: Value = serde_json::from_str(record.expose()).map_err(|_| fail)?;
+        let get = |k: &str| v[k].as_str().filter(|x| !x.is_empty()).ok_or(fail);
+        if v["v"] != 1
+            || v["issuer"] != self.cfg().issuer
+            || v["client_id"] != self.cfg().client_id
+            || v["subject"] != expected_subject
+        {
+            return Err(fail);
+        }
+        let expires_at = v["exp"].as_u64().ok_or(fail)?;
+        if expires_at <= verify::now()? {
+            return Err(SsoError::StepUpExpired);
+        }
+        let url = parse(get("url")?).map_err(|_| fail)?;
+        if url.origin() != self.cfg().frontend.origin()
+            || !url.path().strip_prefix("/step-up/").is_some_and(|s| {
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+            })
+            || url.query().is_some()
+        {
+            return Err(fail);
+        }
+        let f = self.restore_authorization(
+            get("redirect")?,
+            get("state")?.to_owned().into(),
+            get("nonce")?.to_owned().into(),
+            get("verifier")?.to_owned().into(),
+        )?;
+        let binding = StepUpBinding {
+            subject: expected_subject.into(),
+            action: get("action")?.into(),
+            payload_hash: get("payload_hash")?.into(),
+            assurance: get("assurance")?.into(),
+            nonce: f.nonce,
+        };
+        if !verify::valid_action(&binding.action) || !verify::valid_digest(&binding.payload_hash) {
+            return Err(fail);
+        }
+        Ok(StepUpRequest {
+            url: url.as_str().to_owned().into(),
+            state: f.state,
+            verifier: f.verifier,
+            redirect: f.redirect,
+            binding,
+            expires_at,
+            issuer: f.issuer,
+            client_id: f.client_id,
+        })
+    }
+}

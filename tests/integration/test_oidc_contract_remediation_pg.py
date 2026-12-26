@@ -2,18 +2,18 @@ import base64
 import hashlib
 import time
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import jwt
 import pytest
 from app.config import get_settings
 from app.core.security import decode_jwt, get_active_key_id, get_rsa_private_key, hash_password
-from app.models.oidc import OIDCClient, OIDCRedirectUri, RefreshToken
+from app.models.oidc import AuthorizationCode, OIDCClient, OIDCRedirectUri, RefreshToken
 from app.models.session import Session
 from app.models.user import PasswordCredential, User
 from cryptography.hazmat.primitives.asymmetric import rsa
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from tests.helpers.privacy import accept_current_documents, record_test_consent
 
@@ -310,3 +310,160 @@ async def test_logout_rejects_unbound_or_invalid_hints_without_destroying_sessio
     if case != "expired_no_session":
         assert (await pg_client.get("/api/v1/auth/me")).status_code == 200
     assert (await pg_session.scalar(select(Session.id))) == session.id
+
+
+async def test_oidc_scope_canonical_from_authorize_through_rotation_and_userinfo(
+    pg_session, pg_client
+):
+    await seed(pg_session, pg_client)
+    response = await pg_client.get(
+        "/oauth/authorize", params=parameters(scope="  profile  openid profile   ")
+    )
+    row = (await pg_session.execute(select(AuthorizationCode))).scalar_one()
+    assert row.scope == "profile openid"
+
+    # Existing unexpired grants may pre-date canonical storage.
+    row.scope = " profile  openid  "
+    await pg_session.commit()
+    issued = await exchange(pg_client, response)
+    assert issued["scope"] == "profile openid"
+    access = decode_jwt(issued["access_token"], audience="protocol_rp", expected_use="access_token")
+    assert access["scope"] == issued["scope"]
+    info = await pg_client.get(
+        "/oauth/userinfo", headers={"Authorization": f"Bearer {issued['access_token']}"}
+    )
+    assert info.status_code == 200 and info.json()["preferred_username"] == "protocol_user"
+
+    refresh_row = (await pg_session.execute(select(RefreshToken))).scalar_one()
+    assert refresh_row.scope == issued["scope"]
+    refresh_row.scope = "profile    openid "
+    await pg_session.commit()
+    rotated = await pg_client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": issued["refresh_token"],
+            "client_id": "protocol_rp",
+        },
+    )
+    assert rotated.status_code == 200
+    assert rotated.json()["scope"] == "profile openid"
+    new_claims = decode_jwt(
+        rotated.json()["access_token"], audience="protocol_rp", expected_use="access_token"
+    )
+    assert new_claims["scope"] == "profile openid"
+    assert not {"email", "email_verified"} & new_claims.keys()
+
+
+async def test_authorize_negotiation_is_explicit_and_redirect_is_bound(pg_session, pg_client):
+    await seed(pg_session, pg_client)
+    metadata = (await pg_client.get("/.well-known/openid-configuration")).json()
+    assert metadata["response_modes_supported"] == ["query"]
+    assert "acr_values_supported" not in metadata
+    assert "reauth_mfa" in metadata["external_step_up_acr_values_supported"]
+    for extra, expected in (
+        ({"response_mode": "form_post"}, "unsupported_response_mode"),
+        ({"response_mode": ""}, "unsupported_response_mode"),
+        ({"acr_values": "urn:alxprgs:acr:mfa"}, "invalid_request"),
+        ({"scope": "openid\tprofile"}, "invalid_scope"),
+        ({"scope": "openid denied"}, "invalid_scope"),
+    ):
+        response = await pg_client.get("/oauth/authorize", params=parameters(**extra))
+        assert response.status_code == 302
+        location = urlsplit(response.headers["location"])
+        assert location._replace(query="").geturl() == CALLBACK
+        assert parse_qs(location.query) == {"error": [expected], "state": ["bound_state"]}
+    assert await pg_session.scalar(select(func.count(AuthorizationCode.id))) == 0
+    untrusted = await pg_client.get(
+        "/oauth/authorize",
+        params=parameters(redirect_uri="https://different.example.test/cb", response_mode="other"),
+    )
+    assert untrusted.status_code == 400
+    assert "location" not in untrusted.headers
+    allowed = await pg_client.get("/oauth/authorize", params=parameters(response_mode="query"))
+    assert (await exchange(pg_client, allowed))["scope"] == "openid profile email"
+
+
+async def test_admin_enrollment_requires_elevation_before_oidc(pg_session, pg_client):
+    from app.cli.bootstrap_admin import execute_bootstrap
+    from app.core.exceptions import OAuthErrorException
+    from app.services.oidc_service import OIDCService
+
+    from tests.helpers.mfa import login_admin_with_mfa_direct
+
+    _, rp = await seed(pg_session, pg_client, logged_in=False)
+    username = "enrollment_admin"
+    status, _ = await execute_bootstrap(
+        session=pg_session,
+        username=username,
+        email="enrollment@example.test",
+        password=PASSWORD,
+        registration_mode="closed",
+    )
+    assert status == 0
+    login = await pg_client.post(
+        "/api/v1/auth/login", json={"username": username, "password": PASSWORD}
+    )
+    assert login.status_code == 200
+    assert login.json()["user"]["session_purpose"] == "admin_mfa_enrollment"
+    await accept_current_documents(pg_client, login)
+
+    interactive = await pg_client.get("/oauth/authorize", params=parameters())
+    assert interactive.status_code == 302
+    assert interactive.headers["location"] == f"{get_settings().FRONTEND_URL}/admin"
+    for freshness in ({}, {"max_age": 0}):
+        silent = await pg_client.get(
+            "/oauth/authorize", params=parameters(prompt="none", **freshness)
+        )
+        assert silent.status_code == 302
+        assert parse_qs(urlsplit(silent.headers["location"]).query) == {
+            "error": ["interaction_required"],
+            "state": ["bound_state"],
+        }
+    # Recheck at the write boundary, not just during HTTP routing.
+    user = await pg_session.scalar(select(User).where(User.username == username))
+    onboarding = await pg_session.scalar(select(Session).where(Session.user_id == user.id))
+    with pytest.raises(OAuthErrorException) as denied:
+        await OIDCService.create_authorization_code(
+            pg_session, rp, user, CALLBACK, CHALLENGE, session_id=onboarding.id
+        )
+    assert denied.value.error == "login_required"
+    assert await pg_session.scalar(select(func.count(AuthorizationCode.id))) == 0
+    await pg_session.commit()
+
+    await login_admin_with_mfa_direct(pg_session, pg_client, username, PASSWORD)
+    allowed = await pg_client.get("/oauth/authorize", params=parameters(prompt="none"))
+    tokens = await exchange(pg_client, allowed)
+    claims = decode_jwt(tokens["id_token"], audience="protocol_rp", expected_use="id_token")
+    assert claims["acr"] == "urn:alxprgs:acr:mfa"
+    assert "admin" in claims["roles"]
+
+
+async def test_locked_authorize_rechecks_idle_and_consistent_assurance(pg_session, pg_client):
+    from app.core.exceptions import OAuthErrorException
+    from app.services.oidc_service import OIDCService
+
+    user, rp = await seed(pg_session, pg_client)
+    session = await pg_session.scalar(select(Session).where(Session.user_id == user.id))
+    # A legacy/inconsistent row must not become an MFA grant based on one flag.
+    session.mfa_verified = True
+    session.mfa_method = None
+    session.amr = "pwd otp"
+    await pg_session.commit()
+    await OIDCService.create_authorization_code(
+        pg_session, rp, user, CALLBACK, CHALLENGE, session_id=session.id
+    )
+    grant = await pg_session.scalar(select(AuthorizationCode))
+    assert grant.mfa_verified is False and grant.amr == "pwd"
+    # The locked write-boundary check also covers the idle timeout, even if
+    # routing checked the session earlier, before acquiring the account lock.
+    session.last_activity_at = datetime.now(timezone.utc) - timedelta(
+        seconds=get_settings().SESSION_IDLE_TIMEOUT_SECONDS + 1
+    )
+    await pg_session.commit()
+    with pytest.raises(OAuthErrorException) as denied:
+        await OIDCService.create_authorization_code(
+            pg_session, rp, user, CALLBACK, CHALLENGE, session_id=session.id
+        )
+    assert denied.value.error == "login_required"
+    assert await pg_session.scalar(select(func.count(AuthorizationCode.id))) == 1

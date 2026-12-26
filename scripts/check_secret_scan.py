@@ -21,10 +21,16 @@ ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / ".secrets.baseline"
 REVIEWED_CANDIDATE_PATHS = frozenset(
     {
+        ".agent-context/audit-state.json",
+        ".agent-context/manifest.json",
         ".env.example",
+        ".github/workflows/sdk-contract.yml",
         ".github/workflows/ci.yml",
         "backend/app/config.py",
+        "backend/app/services/oidc_service.py",
         "backend/app/data/common-passwords-source.json",
+        "deploy/ec2/bootstrap.sh",
+        "deploy/ec2/nginx.conf",
         "deploy/ec2/operator-provenance.json",
         "deploy/ec2/operator/ssoctl.py",
         "deploy/ec2/shared-deploy.json",
@@ -51,6 +57,7 @@ REVIEWED_CANDIDATE_PATHS = frozenset(
         "tests/db_guard.py",
         "tests/integration/test_auth_sessions_pg.py",
         "tests/integration/test_bootstrap_pg.py",
+        "tests/integration/test_canonical_email_migration_pg.py",
         "tests/integration/test_concurrency_pg.py",
         "tests/integration/test_admin_mfa_pg.py",
         "tests/integration/test_admin_recovery_pg.py",

@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
-    get_cookie_name,
     get_current_session,
     get_current_user,
     get_optional_current_user,
@@ -413,19 +412,46 @@ class EmailRequestContext:
     settings: Settings
 
 
+async def _locked_email_actor(context: EmailRequestContext, user: User) -> tuple[User, Session]:
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.services.security_state import lock_user, revision
+
+    # Authentication and rate limiting commit before the handler. Recheck the
+    # actor under the same lock as the address comparison and token issuance.
+    session = await get_current_session(context.request, context.db, context.settings)
+    await verify_csrf(context.request, session, context.settings)
+    current = await lock_user(context.db, user.id)
+    now = datetime.now(timezone.utc)
+    live_session = await context.db.scalar(
+        select(Session)
+        .where(
+            Session.id == session.id,
+            Session.user_id == current.id,
+            Session.security_revision == revision(current),
+            Session.expires_at > now,
+            Session.last_activity_at
+            > now - timedelta(seconds=context.settings.SESSION_IDLE_TIMEOUT_SECONDS),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if live_session is None:
+        raise AuthenticationException("Сессия больше не действительна")
+    await get_current_user(context.request, live_session, context.db, context.settings)
+    return current, live_session
+
+
 async def _request_user_email(
     context: EmailRequestContext, user: User, email: str | None
 ) -> dict[str, str]:
-    cookie_name = get_cookie_name(context.settings, context.request)
-    if context.request.cookies.get(cookie_name):
-        session = await get_current_session(context.request, context.db, context.settings)
-        await verify_csrf(context.request, session, context.settings)
-
+    user, session = await _locked_email_actor(context, user)
     target_email = canonical_email(email or user.email)
     if target_email != canonical_email(user.email):
         from app.services.reauthentication_service import consume
 
-        session = await get_current_session(context.request, context.db, context.settings)
         await consume(context.db, user, session, context.request)
     try:
         await EmailVerificationService.send_verification(
@@ -453,11 +479,16 @@ async def _request_unverified_email(context: EmailRequestContext, email: str) ->
     # Legacy case-variant duplicates must yield the same neutral response, not
     # MultipleResultsFound / 500. Never choose one of several matching accounts.
     result = await context.db.execute(
-        select(User).where(func.lower(User.email) == clean_email).limit(2)
+        select(User)
+        .where(func.lower(User.email) == clean_email)
+        .order_by(User.id)
+        .limit(2)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     target_users = list(result.scalars().all())
 
-    if len(target_users) == 1 and not target_users[0].email_verified:
+    if len(target_users) == 1 and target_users[0].is_active and not target_users[0].email_verified:
         try:
             await EmailVerificationService.send_verification(
                 context.db,

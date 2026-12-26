@@ -241,7 +241,7 @@ describe("account assurance and email verification regressions", () => {
       "NewPasswordRegression2026!",
     );
     expect(apiMock.clearSessionReadGrant).toHaveBeenCalledTimes(1);
-    expect(authMock.refreshUser).toHaveBeenCalledTimes(1);
+    expect(authMock.refreshUser).toHaveBeenCalledWith({ resetAssuranceFor: "synthetic-user" });
     expect(result.current.passwordSuccess).toMatch(
       /подтверждение второго фактора сброшено/,
     );

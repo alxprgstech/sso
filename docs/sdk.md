@@ -1,6 +1,12 @@
-# Python SDK ALXPRGS SSO
+# SDK ALXPRGS SSO
 
-Версия продукта и пакета — 0.3.0; источник истины — корневой `VERSION`. Код закрытый, SDK не опубликован в публичном registry. SDK не импортирует серверные `app.*` модули.
+Версия продукта и Python-пакета — 0.3.0; Rust crate — 0.1.0; источник истины — корневой `VERSION`. Код закрытый, SDK не опубликованы в публичных registry. Python SDK не импортирует серверные `app.*` модули.
+
+- [Python SDK, async-first](../packages/python-sdk/README.md) и [полный callback](../packages/python-sdk/examples/async_callback.py).
+- [Rust SDK, reqwest/rustls и Axum/Tower](../packages/rust-sdk/README.md), MSRV 1.100.0.
+- [Общий контракт v1](../spec/sdk/README.md), [проверки совместимости](../spec/sdk/compatibility.md).
+
+Обычная OIDC-интеграция не требует SDK. В обоих SDK явные issuer и audience, строгое разделение access/ID/step-up, конечные таймауты/кэши, redaction и одноразовый RP-owned flow. Для Python рекомендуемый async API: `validate_access_token(token, audience=...)`, `validate_id_token(token, nonce=...)`, `refresh(refresh_token, expected_subject=...)`; прежние sync методы и `refresh_token` сохранены для совместимости.
 
 Сборка и установка из проверенного локального артефакта:
 
@@ -14,7 +20,7 @@ python -m pip install --no-deps --no-build-isolation dist/sdk/alxprgs_sso-0.3.0-
 
 `SSOClient` загружает `/.well-known/jwks.json`, кэширует публичные RSA ключи и проверяет RS256, issuer, audience, обязательные claims, их типы и времена. Некорректный или чрезмерный `kid` отвергается до загрузки JWKS. `verify_access_token` принимает только Access Token; `verify_id_token` проверяет отдельный ID-профиль и ожидаемый nonce. ID Token не используется как Bearer для API.
 
-С ревизии MFA-DEFAULT-ADMIN-01 OP добавляет в Access/ID Token подписанные `amr` (`pwd`, `otp`, `hwk`, `mfa`) и `acr` (`urn:alxprgs:acr:pwd`/`urn:alxprgs:acr:mfa`). SDK не отвергает эти дополнительные claims и не трактует наличие роли как доказательство MFA. Административная роль `admin` не выдаётся OP для authorization code/refresh без требуемого session assurance, поэтому RP, использующий SDK-роли, не получает admin-право из password-only grant. Публичный API SDK в этой задаче не менялся; для собственной assurance-политики RP может дополнительно проверять подписанные `amr`/`acr` стандартными средствами либо запросить отдельный hosted step-up. SDK не повышает assurance самостоятельно и не обходит `assurance_unavailable`/`StepUpPolicyError`.
+С ревизии MFA-DEFAULT-ADMIN-01 OP добавляет в Access/ID Token подписанные `amr` (`pwd`, `otp`, `hwk`, `mfa`) и `acr` (`urn:alxprgs:acr:pwd`/`urn:alxprgs:acr:mfa`). SDK не отвергает эти дополнительные claims и не трактует наличие роли как доказательство MFA. Административная роль `admin` не выдаётся OP для authorization code/refresh без требуемого session assurance, поэтому RP, использующий SDK-роли, не получает admin-право из password-only grant. Для существующих потребителей публичные sync имена сохранены; для собственной assurance-политики RP может дополнительно проверять подписанные `amr`/`acr` стандартными средствами либо запросить отдельный hosted step-up. SDK не повышает assurance самостоятельно и не обходит `assurance_unavailable`/`StepUpPolicyError`.
 
 Рекомендуемый веб-поток:
 
@@ -51,7 +57,7 @@ async def complete_callback(code, received_state, saved_flow):
 
 Возвращённый `WebSessionInfo` содержит проверенный `user` и токены. Храните его на сервере; браузеру выдавайте случайный непрозрачный ID в host-only Secure/HttpOnly cookie. Не печатайте токены, не передавайте их в URL страницы приложения и не сохраняйте в localStorage/sessionStorage. Обрабатывайте protocol error callback, не принимая его как успешный вход. Трёхэлементный `generate_authorization_url` сохранён для совместимости, но не рекомендуется: он не возвращает nonce для безопасного callback.
 
-`refresh_token` выполняет ротацию; заменяйте сохранённый refresh немедленно и атомарно. Повтор старого refresh отзывает семейство. `revoke_token` относится к OAuth refresh grants, а не к OP browser cookie. `create_logout_url(id_token_hint, post_logout_redirect_uri, state)` требует ID Token текущей RP-сессии и заранее зарегистрированный точный redirect. RP также удаляет свою локальную сессию; logout OP не является back-channel уведомлением всех RP.
+`refresh_token` — совместимый низкоуровневый обмен; предпочтительный `refresh(..., expected_subject=...)` проверяет новую пару токенов и subject. Заменяйте сохранённый refresh немедленно и атомарно. Повтор старого refresh отзывает семейство. `revoke_token` относится к OAuth refresh grants, а не к OP browser cookie. `create_logout_url(id_token_hint, post_logout_redirect_uri, state)` требует ID Token текущей RP-сессии и заранее зарегистрированный точный redirect. RP также удаляет свою локальную сессию; logout OP не является back-channel уведомлением всех RP.
 
 ## Cross-application transaction step-up (0.3.0)
 
@@ -133,3 +139,6 @@ def admin(user: UserClaims = Depends(security.require_role("admin"))):
 ## Unreleased: transport policy
 
 SSOClient по умолчанию принимает только HTTPS, certificate verification обязательна. `verify_ssl=False` запрещён в любом профиле. Для локального HTTP явно передайте `transport_profile="local"`; допустимы только localhost и loopback IP, включая IPv6. Это несовместимое изменение, VERSION 0.3.0. Не выводите server URL с userinfo; userinfo/query/fragment в URL сервера отвергаются. Demo uses `SSO_TRANSPORT_PROFILE=local` только для локального стенда.
+
+
+OIDC authorize поддерживает `response_mode=query`/отсутствие параметра. `acr_values` в обычном authorize явно отклоняется; signed `acr` показывает достигнутую assurance, а транзакционное подтверждение определяется отдельным external step-up. См. [API](api.md#контракт-oidc-authorize).

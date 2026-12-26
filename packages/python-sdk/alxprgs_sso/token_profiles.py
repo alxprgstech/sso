@@ -57,6 +57,22 @@ def validate_claims(
     _validate_dates(payload)
     _validate_audience(payload, audience)
     _validate_optional_claims(payload)
+    if payload.get("token_use") in {"access_token", "id_token"}:
+        _validate_security_revision(payload)
+        if "amr" in payload:
+            amr = payload["amr"]
+            if (
+                not isinstance(amr, list)
+                or not 1 <= len(amr) <= 4
+                or not all(isinstance(m, str) and m in {"pwd", "otp", "hwk", "mfa"} for m in amr)
+                or len(set(amr)) != len(amr)
+            ):
+                raise ValueError("Invalid authentication methods")
+        if "acr" in payload and payload["acr"] not in (
+            "urn:alxprgs:acr:pwd",
+            "urn:alxprgs:acr:mfa",
+        ):
+            raise ValueError("Invalid authentication level")
     if payload.get("token_use") == "access_token":
         _validate_access_profile(payload)
     if payload.get("token_use") == "mfa_step":

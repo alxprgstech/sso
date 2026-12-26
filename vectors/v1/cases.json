@@ -1,0 +1,237 @@
+{
+  "version": "1",
+  "cases": [
+    {
+      "name": "access.valid",
+      "kind": "access",
+      "expected": "ok"
+    },
+    {
+      "name": "access.optional_identity",
+      "kind": "access",
+      "expected": "ok",
+      "claims": {
+        "preferred_username": "sample",
+        "email": "tester@example.test",
+        "email_verified": true,
+        "roles": [
+          "reader"
+        ]
+      }
+    },
+    {
+      "name": "access.expired",
+      "kind": "access",
+      "expected": "token_expired",
+      "times": {
+        "exp": -360,
+        "iat": -720,
+        "auth_time": -800
+      }
+    },
+    {
+      "name": "access.future_nbf",
+      "kind": "access",
+      "expected": "invalid_token",
+      "times": {
+        "nbf": 900
+      }
+    },
+    {
+      "name": "access.wrong_audience",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "aud": "other-client"
+      }
+    },
+    {
+      "name": "access.wrong_issuer",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "iss": "https://other.example.test"
+      }
+    },
+    {
+      "name": "access.id_as_access",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "token_use": "id_token"
+      }
+    },
+    {
+      "name": "access.missing_use",
+      "kind": "access",
+      "expected": "invalid_token",
+      "omit": [
+        "token_use"
+      ]
+    },
+    {
+      "name": "access.missing_subject",
+      "kind": "access",
+      "expected": "invalid_token",
+      "omit": [
+        "sub"
+      ]
+    },
+    {
+      "name": "access.aud_array",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "aud": [
+          "contract-client"
+        ]
+      }
+    },
+    {
+      "name": "access.claim_type",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "email_verified": "yes"
+      }
+    },
+    {
+      "name": "access.bad_scope",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "scope": "openid  profile"
+      }
+    },
+    {
+      "name": "access.bad_amr",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "amr": [
+          "pwd",
+          "pwd"
+        ]
+      }
+    },
+    {
+      "name": "access.bad_acr",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "acr": "unknown"
+      }
+    },
+    {
+      "name": "access.negative_revision",
+      "kind": "access",
+      "expected": "invalid_token",
+      "claims": {
+        "security_revision": -1
+      }
+    },
+    {
+      "name": "access.unknown_kid",
+      "kind": "access",
+      "expected": "invalid_token",
+      "key": "unpublished"
+    },
+    {
+      "name": "access.unsupported_algorithm",
+      "kind": "access",
+      "expected": "invalid_token",
+      "key": "other-algorithm"
+    },
+    {
+      "name": "id.valid",
+      "kind": "id",
+      "expected": "ok"
+    },
+    {
+      "name": "id.multi_aud_bound",
+      "kind": "id",
+      "expected": "ok",
+      "claims": {
+        "aud": [
+          "contract-client",
+          "second.example"
+        ],
+        "azp": "contract-client"
+      }
+    },
+    {
+      "name": "id.multi_aud_no_binding",
+      "kind": "id",
+      "expected": "invalid_token",
+      "claims": {
+        "aud": [
+          "contract-client",
+          "second.example"
+        ]
+      }
+    },
+    {
+      "name": "id.nonce_mismatch",
+      "kind": "id",
+      "expected": "invalid_token",
+      "bindings": {
+        "nonce": "different-flow"
+      }
+    },
+    {
+      "name": "id.expired",
+      "kind": "id",
+      "expected": "token_expired",
+      "times": {
+        "exp": -360,
+        "iat": -720,
+        "auth_time": -800
+      }
+    },
+    {
+      "name": "step_up.valid",
+      "kind": "step_up",
+      "expected": "ok"
+    },
+    {
+      "name": "step_up.action_mismatch",
+      "kind": "step_up",
+      "expected": "step_up_binding",
+      "bindings": {
+        "action": "account.other"
+      }
+    },
+    {
+      "name": "step_up.subject_mismatch",
+      "kind": "step_up",
+      "expected": "step_up_binding",
+      "bindings": {
+        "subject": "different-user"
+      }
+    },
+    {
+      "name": "step_up.payload_mismatch",
+      "kind": "step_up",
+      "expected": "step_up_binding",
+      "bindings": {
+        "payload_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "step_up.nonce_mismatch",
+      "kind": "step_up",
+      "expected": "step_up_binding",
+      "bindings": {
+        "nonce": "different-tx"
+      }
+    },
+    {
+      "name": "id.invalid_revision_extension",
+      "kind": "id",
+      "expected": "invalid_token",
+      "claims": {
+        "security_revision": false
+      }
+    }
+  ]
+}

@@ -106,9 +106,9 @@ docker compose exec -it backend python -m app.cli.bootstrap_admin
 - Личный кабинет: профиль, смена пароля, мониторинг и мгновенный отзыв активных сессий;
 - Панель администратора: управление пользователями, регистрация OIDC-клиентов с однократным показом секрета (USR-09), журнал аудита в реальном времени, управление режимом регистрации.
 
-### 2.4. Python SDK `alxprgs-sso` (`packages/python-sdk/`)
+### 2.4. SDK `alxprgs-sso` для Python и Rust
 - Полная изоляция от внутренних модулей сервера ([правила архитектуры и SDK](docs/agent-policies.md#1-архитектура-и-качество-кода));
-- Кэширование JWKS с TTL и криптографическая проверка RS256 токенов;
+- Async-first Python SDK (`packages/python-sdk/`) и Rust SDK (`packages/rust-sdk/`, MSRV 1.100.0); строгий RS256/JWKS, конечный кэш, discovery, PKCE/state/nonce, step-up; общий [контракт](spec/sdk/README.md) и [проверки совместимости](spec/sdk/compatibility.md);
 - Интеграция с FastAPI (`SSOFastAPISecurity`, зависимости `get_current_user`, `require_role`);
 - Два демонстрационных клиента в `examples/client1` и `examples/client2`, демонстрирующих бесшовный SSO.
 
@@ -204,7 +204,7 @@ npm audit --audit-level=high
 - `docs/05-system-programmer-guide.md`: Руководство системного программиста (ГОСТ 19.503-79);
 - `docs/06-programmer-guide.md`: Руководство программиста (ГОСТ 19.504-79);
 - `docs/api.md`: Спецификация API (OIDC, Auth, Registration, Admin);
-- `docs/sdk.md`: Документация Python SDK `alxprgs-sso`;
+- `docs/sdk.md`: Документация SDK `alxprgs-sso` для Python и Rust;
 - `docs/operations.md`: Руководство по эксплуатации (backup, restore, key rotation);
 - `docs/acceptance.md`: Сводный реестр актов приёмки продукта.
 
@@ -271,3 +271,5 @@ SDK по умолчанию требует HTTPS и certificate verification. Д
 ## Развёртывание на EC2
 
 [Установка Ubuntu 26.04, nginx/Let’s Encrypt и автоматическое обновление main после CI](docs/ec2-deployment.md). Конфигурация подготовлена для выделенного EC2; публичная приёмка выполняется владельцем. Release publication для обновления не требуется.
+
+Публичные правовые документы доступны также как UTF-8 Markdown, например `/privacy?ai_mode=1`. Только четыре публичных страницы поддерживают этот режим; вход, OAuth/OIDC, API и личный кабинет не меняются. См. [HTTP-контракт](docs/api.md#публичные-документы-html-и-markdown).

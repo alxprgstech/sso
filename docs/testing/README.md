@@ -1,6 +1,6 @@
 # Подготовка и запуск проверок
 
-Продукт 0.2.0; команды сверяются с `.github/workflows/ci.yml`, `pytest.ini`, manifests и существующими runner-скриптами. Документ не является новым актом приёмки.
+Текущая версия продукта задана в [VERSION](../../VERSION); команды сверяются с `.github/workflows/ci.yml`, `pytest.ini`, manifests и существующими runner-скриптами. Документ не является новым актом приёмки.
 
 ## Среда
 
@@ -43,10 +43,12 @@ Production source build требует проверенного `ALX_BUILD_SHA`.
 
 Два RP используют отдельного обычного synthetic пользователя: `E2E_USERNAME=e2e_sso_user`, соответствующий `E2E_PASSWORD` из `SYNTHETIC_USERS` в `scripts/prepare_e2e_data.py`, а также явные `E2E_CLIENT1_SECRET`/`E2E_CLIENT2_SECRET` и `PYTHON_BIN` с установленным SDK wheel. Этот пользователь не разделяет login quota администратора из соседних UI cases; лимиты не отключаются и счётчики не сбрасываются в ходе сценария. CI задаёт эти параметры явно.
 
-Default-off и enabled проверяются отдельно. Email обязателен в обоих; enabled включает TOTP/Passkey/Recovery с точным origin/RP и настоящим virtual authenticator с UV. Appearance fixtures проверяют UI; CSP проверяется за Nginx. Ни fixtures, ни build не подтверждают реальный вход.
+Штатный default-on и явный аварийный explicit-disabled профили проверяются отдельно. Email обязателен в обоих; enabled включает TOTP/Passkey/Recovery с точным origin/RP и настоящим virtual authenticator с UV. Appearance fixtures проверяют UI; CSP проверяется за Nginx. Ни fixtures, ни build не подтверждают реальный вход.
 
 ## Внешние проверки и результат
 
 [Email](email.md) требует SES/testmail и отдельного opt-in. Обычный main CI вправе пропустить группу без AWS credentials; явный `run_email_tests=true`, включая release, требует её успеха. [Sentry](../observability.md), публичный HTTPS, OIF, production backup/restore и owner-review имеют отдельные внешние критерии.
 
 Записывайте SHA, версии среды, профиль, команды, результаты и ограничения в [приёмку](../acceptance.md). Исторические результаты не переносятся на новую ревизию. Полная программа — [методика](../03-test-procedure.md), ручные сценарии — [чек-лист](manual-checklist.md).
+
+Матрица публичных вариантов (HTML/Markdown, ETag/HEAD, запрет отражения и изоляция от OAuth/API), версия Terms и CSP автономного 503 проверяются в `tests/test_public_document_representation.py`. Docker-проверка EC2 nginx использует установленный шаблон; настоящий bootstrap/systemd/ACME на сервере остаётся отдельной приёмкой.

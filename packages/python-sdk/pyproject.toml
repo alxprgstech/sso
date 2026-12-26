@@ -33,3 +33,10 @@ fastapi = [
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["alxprgs_sso*"]
+
+[tool.setuptools.package-data]
+alxprgs_sso = ["py.typed"]
+
+[tool.mypy]
+strict = true
+files = ["alxprgs_sso"]

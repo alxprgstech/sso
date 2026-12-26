@@ -1,0 +1,84 @@
+name: Rust SDK
+on:
+  pull_request:
+    paths: ['packages/rust-sdk/**', '.github/workflows/rust-sdk.yml', 'vectors/**']
+  push:
+    branches: [main]
+    paths: ['packages/rust-sdk/**', '.github/workflows/rust-sdk.yml', 'vectors/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        toolchain: ['1.100.0', stable]
+    defaults:
+      run:
+        working-directory: packages/rust-sdk
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "${TOOLCHAIN}" --profile minimal --component rustfmt,clippy
+        env:
+          TOOLCHAIN: ${{ matrix.toolchain }}
+      - name: Verify the full public surface and feature combinations
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo fmt --all -- --check
+          cargo check --no-default-features --locked
+          cargo test --locked
+          cargo test --locked --all-features
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo doc --locked --no-deps --all-features
+          cargo package --locked
+  supply-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/rust-sdk
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install checksum-pinned maintainer binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d "$RUNNER_TEMP/sdk-tools"
+          tool() {
+            local name="$1" url="$2" sha="$3" tmp member
+            tmp="$(mktemp -d)"
+            curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' "$url" -o "$tmp/release.tar.gz"
+            printf '%s  %s\n' "$sha" "$tmp/release.tar.gz" | sha256sum --check
+            member="$(tar -tzf "$tmp/release.tar.gz" | awk -F / -v x="$name" '$NF == x {print}')"
+            test -n "$member"
+            tar -xzOf "$tmp/release.tar.gz" -- "$member" > "$RUNNER_TEMP/sdk-tools/$name"
+            chmod 755 "$RUNNER_TEMP/sdk-tools/$name"
+          }
+          tool cargo-audit https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+          tool cargo-deny https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+          tool cargo-semver-checks https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz 3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b
+          echo "$RUNNER_TEMP/sdk-tools" >> "$GITHUB_PATH"
+      - name: Audit locked dependencies against current RustSec and license/source policies
+        run: |
+          cargo audit --deny warnings
+          cargo deny --locked check
+      - name: Compare against preceding version when it exists
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -eu
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
+          if git cat-file -e "$BASE:packages/rust-sdk/Cargo.toml"; then
+            git worktree add --detach "$RUNNER_TEMP/sdk-base" "$BASE"
+            cargo semver-checks --all-features --baseline-root "$RUNNER_TEMP/sdk-base/packages/rust-sdk"
+          else
+            echo "First introduction of the Rust SDK: no previous public API to compare."
+          fi

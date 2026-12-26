@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from app.models.registration import PendingRegistration
 from app.models.user import User
 from sqlalchemy import text
 
@@ -81,6 +83,31 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
     assert (await pg_session.scalar(text("SELECT to_regclass('uq_users_email_lower')"))) is None
 
     await pg_session.delete(second)
+    await pg_session.flush()
+    pending = [
+        PendingRegistration(
+            username=f"pending_{index}",
+            email=value,
+            password_hash="synthetic-hash",
+            code_hash="synthetic-code-hash",
+            link_hash=f"synthetic-link-{index}",
+            request_details={},
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        )
+        for index, value in enumerate(("Pending@Example.Test", "pending@example.test"))
+    ]
+    pg_session.add_all(pending)
+    await pg_session.flush()
+    with pytest.raises(RuntimeError, match="collision group.*pending_registrations") as caught:
+        await pg_session.run_sync(run_upgrade)
+    assert "example.test" not in str(caught.value).lower()
+    assert (
+        await pg_session.scalar(
+            text("SELECT email FROM users WHERE username = 'migration_case_one'")
+        )
+        == "Case@Example.Test"
+    )
+    await pg_session.delete(pending[1])
     await pg_session.flush()
     await pg_session.run_sync(run_upgrade)
 

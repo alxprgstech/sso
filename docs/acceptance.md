@@ -43,7 +43,7 @@ multiprocessing worker был несовместим с Python3.14 forkserver; �
 это не браузерная production-проверка SSO. Код сервера/SDK/frontend и их существующие security
 tests не изменялись; общий приёмочный набор приложения не подменяется этими результатами.
 
-Продукт 0.2.0. Актуальная методика: [03-test-procedure](03-test-procedure.md), [подготовка](testing/README.md), [чек-лист](testing/manual-checklist.md). Результаты ниже исторические: относятся к указанной ревизии и стенду, не подтверждают текущий production. Очистка DOC-CLEANUP-02 не повторяла runtime-проверки.
+Указанные ниже исторические кампании выполнялись на продукте 0.2.0. Актуальная методика: [03-test-procedure](03-test-procedure.md), [подготовка](testing/README.md), [чек-лист](testing/manual-checklist.md). Результаты ниже исторические: относятся к указанной ревизии и стенду, не подтверждают текущий production. Очистка DOC-CLEANUP-02 не повторяла runtime-проверки.
 
 ## Матрица текущей приёмки
 
@@ -54,7 +54,7 @@ tests не изменялись; общий приёмочный набор пр
 | Сборка и качество | Ruff/types/pytest, frontend lint/types/component/build, чисто установленный SDK wheel/sdist и примеры |
 | БД и эксплуатация | Реальная PostgreSQL, миграции до head, сохранение данных/roles/drift, backup/restore на отдельной БД, health/readiness и Compose |
 | OIDC и сессии | Два RP, PKCE/state/nonce/claims/redirect, code/refresh replay и races, logout, read grant и одноразовые mutation proofs |
-| Email и MFA | Обязательная email-confirmation до самостоятельного создания пользователя; три MFA default-off API, enabled TOTP/UV Passkey/recovery negatives |
+| Email и MFA | Обязательная email-confirmation до самостоятельного создания пользователя; explicit-disabled API аварийного профиля; в штатной конфигурации три MFA-функции доступны по умолчанию, enabled TOTP/UV Passkey/recovery negatives |
 | Авторизация/privacy | RBAC/IDOR/last-admin/CSRF/Origin/security revision, consent/deletion/retention/restore journal, telemetry redaction |
 | CI/release/security | Exact SHA/tag, обязательные gates/scans, hashes/SBOM/provenance, manifest/checksums; EC2 CD разрешён 25.10.2026; live-приёмка отдельно |
 | Внешняя production-приёмка | Live providers, sender registration, public TLS/DNS/IAM/secret custody/storage/alerts/load/OIF и owner credential review |

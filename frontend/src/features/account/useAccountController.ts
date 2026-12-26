@@ -400,7 +400,7 @@ export function useAccountController() {
       const res = await api.changePassword(currentPassword, newPassword);
       api.clearSessionReadGrant();
       setSessions([]);
-      await refreshUser();
+      await refreshUser({ resetAssuranceFor: user?.id });
       setPasswordSuccess(
         hadAssurance
           ? "Пароль изменён. Текущая сессия сохранена, подтверждение второго фактора сброшено — для действий администратора подтвердите фактор заново."

@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "version",
+    "cases"
+  ],
+  "properties": {
+    "version": {
+      "const": "1"
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "expected"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]+[.][a-z0-9_]+$"
+          },
+          "kind": {
+            "enum": [
+              "access",
+              "id",
+              "step_up"
+            ]
+          },
+          "expected": {
+            "enum": [
+              "ok",
+              "invalid_token",
+              "token_expired",
+              "step_up_binding"
+            ]
+          },
+          "bindings": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "subject": {
+                "type": "string",
+                "minLength": 1
+              },
+              "nonce": {
+                "type": "string",
+                "minLength": 1
+              },
+              "action": {
+                "type": "string",
+                "minLength": 1
+              },
+              "payload_hash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "assurance": {
+                "type": "string",
+                "minLength": 1
+              },
+              "max_age": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "claims": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "times": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "iat": {
+                "type": "integer"
+              },
+              "exp": {
+                "type": "integer"
+              },
+              "nbf": {
+                "type": "integer"
+              },
+              "auth_time": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "omit": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "key": {
+            "enum": [
+              "unpublished",
+              "other-algorithm"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

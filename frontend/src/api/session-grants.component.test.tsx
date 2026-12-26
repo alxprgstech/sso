@@ -297,3 +297,54 @@ it("keeps retryAfter undefined without retry metadata", async () => {
   expect(error.status).toBe(403);
   expect(error.retryAfter).toBeUndefined();
 });
+
+
+it("does not store or retry a pending read proof after the authorization context changes", async () => {
+  api.setCsrfToken("first-context");
+  vi.stubGlobal("crypto", webcrypto);
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const handler = vi.fn(async () => {
+    await wait;
+    return proof("synthetic-stale");
+  });
+  api.setReauthenticationHandler(handler);
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "reauthentication_required" }), { status: 401 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const result = api.getSessions();
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce());
+  api.clearSessionReadGrant();
+  release();
+  await expect(result).rejects.toMatchObject({ code: "session_changed" });
+  expect(window.sessionStorage.getItem(SESSIONS_READ_GRANT_KEY)).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("a late response from the previous session cannot replace the current csrf token", async () => {
+  api.setCsrfToken("first-context");
+  let finish!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
+  const result = api.getMe();
+  api.setCsrfToken("second-context");
+  finish(new Response(JSON.stringify({}), { headers: { "X-CSRF-Token": "first-context" } }));
+  await expect(result).rejects.toMatchObject({ code: "session_changed" });
+  expect(api.getCsrfToken()).toBe("second-context");
+});
+
+it("honors the expiry of a grant cached in memory, not just session storage", async () => {
+  api.setCsrfToken("synthetic-csrf");
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  window.sessionStorage.setItem(SESSIONS_READ_GRANT_KEY, JSON.stringify({
+    authorization: "test-grant", expiresAt: now + 1000,
+  }));
+  const sent: (string | null)[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, options: RequestInit) => {
+    sent.push(new Headers(options.headers).get("X-Reauthentication"));
+    return new Response(JSON.stringify([]));
+  }));
+  await api.getSessions();
+  vi.mocked(Date.now).mockReturnValue(now + 1000);
+  await api.getSessions();
+  expect(sent).toEqual(["test-grant", null]);
+});

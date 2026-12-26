@@ -1,0 +1,151 @@
+name: SDK contract
+
+on:
+  pull_request:
+    paths:
+      - 'backend/app/**'
+      - 'packages/**'
+      - 'vectors/**'
+      - 'spec/sdk/**'
+      - 'scripts/sdk_contract/**'
+      - 'tests/sdk_contract_live.py'
+      - '.github/workflows/sdk-contract.yml'
+  workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: 'Run all Python, Rust and SSO revision combinations'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-contract-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        python: ${{ fromJSON(inputs.full_matrix && '["3.11","3.12","3.13"]' || '["3.12"]') }}
+        rust: ${{ fromJSON(inputs.full_matrix && '["1.100.0","stable"]' || '["stable"]') }}
+        server: ${{ fromJSON(inputs.full_matrix && '["current","previous"]' || '["current"]') }}
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        env:
+          POSTGRES_USER: sso_user
+          POSTGRES_PASSWORD: ${{ format('ephemeral-{0}-{1}', github.run_id, strategy.job-index) }}
+          POSTGRES_DB: alxprgs_sso_test
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sso_user -d alxprgs_sso_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ENVIRONMENT: testing
+      SENTRY_ENABLED: 'false'
+      SENTRY_FRONTEND_ENABLED: 'false'
+      SENTRY_REPLAY_ENABLED: 'false'
+      REDIRECT_TRANSPORT_PROFILE: local
+      SSO_TRANSPORT_PROFILE: local
+      PGPASSWORD: ${{ format('ephemeral-{0}-{1}', github.run_id, strategy.job-index) }}
+      TEST_DATABASE_URL: postgresql+psycopg://sso_user@localhost:5432/alxprgs_sso_test
+      DATABASE_URL: postgresql+psycopg://sso_user@localhost:5432/alxprgs_sso_test
+      DATABASE_URL_SYNC: postgresql+psycopg://sso_user@localhost:5432/alxprgs_sso_test
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: client
+          persist-credentials: false
+      - name: Prepare the current OP worktree without copying build outputs
+        if: matrix.server == 'current'
+        run: git -C client worktree add --detach ../op HEAD
+      - name: Checkout the pinned previous OP revision, without mixing server code
+        if: matrix.server == 'previous'
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: 8c38d78c01fb5fd2763b7c3c29d4fa3d18e64292 # preceding 0.2.0 Git commit
+          path: op
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Select Rust toolchain
+        env:
+          TOOLCHAIN: ${{ matrix.rust }}
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sdk-rust-target" >> "$GITHUB_ENV"
+      - name: Install current test tools and verify shared vectors
+        working-directory: client
+        run: |
+          python -m pip install --require-hashes -r requirements-lock-hashed.txt
+          python -m pip install --only-binary=:all: --require-hashes -r scripts/sdk_contract/schema-requirements.txt
+          PYTHONPATH=backend python scripts/sdk_contract/test_fixture.py
+          PYTHONPATH=backend python scripts/sdk_contract/check.py --report ../sdk-report.json
+      - name: Build the selected SSO backend container from its actual revision
+        working-directory: op
+        run: docker build --build-arg ALX_BUILD_SHA="$(git rev-parse HEAD)" -f backend/Dockerfile -t sdk-contract-op:local .
+      - name: Exercise current SDKs against Docker SSO and isolated PostgreSQL
+        env:
+          FIXTURE_NETWORK: ${{ job.services.postgres.network }}
+        run: |
+          set -euo pipefail
+          # Never replace backend, DB guards or migrations with current versions.
+          mv op/packages op/packages-before-contract
+          mkdir op/packages
+          ln -s "$GITHUB_WORKSPACE/client/packages/python-sdk" op/packages/python-sdk
+          ln -s "$GITHUB_WORKSPACE/client/packages/rust-sdk" op/packages/rust-sdk
+          cp client/tests/sdk_contract_live.py op/tests/
+          cd op
+          python -m venv "$RUNNER_TEMP/sso-op"
+          source "$RUNNER_TEMP/sso-op/bin/activate"
+          python -m pip install --require-hashes -r requirements-lock-hashed.txt
+          export PYTHONPATH="$PWD:$PWD/backend:$PWD/packages/python-sdk"
+          alembic -c backend/alembic.ini upgrade head
+          python -m scripts.init_fresh_ci_test_marker
+          export SDK_CONTRACT_DOCKER_ISSUER="https://$(python -c 'import uuid; print(uuid.uuid4().hex)').sdk-contract.invalid"
+          base="http://127.0.0.1:18751"
+          # The service alias belongs to this job's private Docker network.
+          # The socket is never mounted into the OP; no privileged container.
+          cid=$(docker run -d --network "$FIXTURE_NETWORK" -p 127.0.0.1:18751:8000 \
+            --read-only --tmpfs /tmp:size=64m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges \
+            -e ENVIRONMENT=testing -e REDIRECT_TRANSPORT_PROFILE=local \
+            -e OIDC_ISSUER="$SDK_CONTRACT_DOCKER_ISSUER" -e BASE_URL="$base" -e FRONTEND_URL="$base" \
+            -e DATABASE_URL="${DATABASE_URL/@localhost:/@postgres:}" \
+            -e DATABASE_URL_SYNC="${DATABASE_URL_SYNC/@localhost:/@postgres:}" \
+            -e PGPASSWORD -e FEATURE_EXTERNAL_STEP_UP_ENABLED=true -e SENTRY_ENABLED=false \
+            sdk-contract-op:local)
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          for _ in {1..60}; do
+            if curl --silent --fail --max-time 2 "$base/health/ready" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --silent --fail --max-time 3 "$base/health/ready" >/dev/null
+          python -m pytest -q tests/sdk_contract_live.py --tb=short
+      - name: Append exact versions to the sanitized receipt
+        run: |
+          python - <<'PY'
+          import json, pathlib, platform, subprocess
+          p = pathlib.Path("sdk-report.json")
+          r = json.loads(p.read_text())
+          r["live_op_sha"] = subprocess.check_output(["git", "-C", "op", "rev-parse", "HEAD"],text=True).strip()
+          r["live_op_version"] = pathlib.Path("op/VERSION").read_text().strip()
+          r["transport"] = "Docker OP + PostgreSQL; signer rollover tested with local Uvicorn"
+          r["live_profiles"] = ["public", "confidential", "step_up", "key_rotation"]
+          r["python"] = platform.python_version()
+          r["rust"] = subprocess.check_output(["rustc", "--version"],text=True).strip()
+          p.write_text(json.dumps(r, indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1
+        with:
+          name: sdk-contract-${{ matrix.server }}-${{ matrix.python }}-${{ matrix.rust }}
+          path: sdk-report.json
+          retention-days: 7

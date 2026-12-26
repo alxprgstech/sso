@@ -1,0 +1,142 @@
+//! Key cache and signed token entry points.
+use super::*;
+impl SsoClient {
+    async fn cached(&self, kid: &str) -> Option<R<Arc<DecodingKey>>> {
+        let c = self.0.cache.read().await;
+        let age = c.updated.map(|t| t.elapsed());
+        if age.is_some_and(|age| age < self.cfg().ttl)
+            && let Some(k) = c.keys.get(kid)
+        {
+            return Some(Ok(k.clone()));
+        }
+        if c.last_try
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+        {
+            if c.failed == Some(SsoError::Network)
+                && age.is_some_and(|age| age < self.cfg().ttl + self.cfg().stale)
+                && let Some(k) = c.keys.get(kid)
+            {
+                return Some(Ok(k.clone()));
+            }
+            return Some(Err(if c.failed.is_some() {
+                SsoError::JwksUnavailable
+            } else {
+                SsoError::InvalidToken
+            }));
+        }
+        None
+    }
+    pub(super) async fn key(&self, kid: &str) -> R<Arc<DecodingKey>> {
+        if let Some(key) = self.cached(kid).await {
+            return key;
+        }
+        let _guard = self.0.refresh.lock().await;
+        if let Some(key) = self.cached(kid).await {
+            return key;
+        }
+        let was_warm = self.0.cache.read().await.updated.is_some();
+        let fetched = async {
+            let d = self.discovery().await?;
+            let url = self.back(&d.jwks_uri)?;
+            let (status, b) = self.request(self.0.http.get(url)).await?;
+            if status != 200 {
+                return Err(SsoError::JwksUnavailable);
+            }
+            verify::keys(&b)
+        }
+        .await;
+        let mut c = self.0.cache.write().await;
+        c.last_try = Some(Instant::now());
+        match fetched {
+            Ok(keys) => {
+                let hit = keys.get(kid).cloned();
+                c.keys = keys;
+                c.updated = Some(Instant::now());
+                c.failed = None;
+                // Permit one immediate refresh after a *successful cold hit*, to handle key rotation.
+                if !was_warm && hit.is_some() {
+                    c.last_try = None
+                }
+                hit.ok_or(SsoError::InvalidToken)
+            }
+            Err(err) => {
+                c.failed = Some(err);
+                if err == SsoError::Network
+                    && c.updated
+                        .is_some_and(|t| t.elapsed() < self.cfg().ttl + self.cfg().stale)
+                    && let Some(k) = c.keys.get(kid)
+                {
+                    return Ok(k.clone());
+                }
+                if err != SsoError::Network {
+                    c.keys.clear();
+                    c.updated = None
+                }
+                Err(SsoError::JwksUnavailable)
+            }
+        }
+    }
+    async fn signed(
+        &self,
+        t: &SecretString,
+        a: &Audience,
+        kind: &str,
+    ) -> R<(IdentityClaims, Value)> {
+        let k = verify::kid(t)?;
+        let key = self.key(&k).await?;
+        verify::claims(t, &key, &self.cfg().issuer, a, kind)
+    }
+    /// Verify signature, temporal claims, issuer, exact audience, token use, scope and assurance.
+    pub async fn validate_access_token(&self, t: &SecretString, aud: &Audience) -> R<UserClaims> {
+        let (identity, v) = self.signed(t, aud, "access_token").await?;
+        Ok(UserClaims {
+            identity,
+            scope: Scope::parse(v["scope"].as_str().ok_or(SsoError::InvalidToken)?)?,
+        })
+    }
+    /// Verify an ID token, authorized party, and if requested the initiating nonce and authentication age.
+    pub async fn validate_id_token(
+        &self,
+        t: &SecretString,
+        nonce: Option<&SecretString>,
+        max_age: Option<u64>,
+    ) -> R<IdTokenClaims> {
+        let aud = Audience::exact(self.cfg().client_id.clone())?;
+        let (identity, v) = self.signed(t, &aud, "id_token").await?;
+        if nonce.is_some_and(|n| {
+            !v["nonce"]
+                .as_str()
+                .is_some_and(|s| verify::same(s, n.expose()))
+        }) {
+            return Err(SsoError::InvalidToken);
+        }
+        if let Some(max) = max_age {
+            let auth = identity.auth_time.ok_or(SsoError::InvalidToken)?;
+            if verify::now()?.saturating_sub(auth) > if max == 0 { 5 } else { max } {
+                return Err(SsoError::InvalidToken);
+            }
+        }
+        Ok(IdTokenClaims {
+            identity,
+            nonce: v["nonce"].as_str().map(|n| n.to_owned().into()),
+        })
+    }
+    /// Verify a signed proof against a caller-owned binding. Does not itself consume or prevent replay.
+    /// Use `redeem_step_up` for one-time server-side redemption.
+    pub async fn validate_step_up_proof(
+        &self,
+        t: &SecretString,
+        b: &StepUpBinding,
+    ) -> R<StepUpProofClaims> {
+        let a = Audience::exact(&self.cfg().client_id)?;
+        let (id, v) = self
+            .signed(t, &a, "external_step_up_proof")
+            .await
+            .map_err(|e| match e {
+                SsoError::InvalidToken => SsoError::StepUpBinding,
+                SsoError::TokenExpired => SsoError::StepUpExpired,
+                other => other,
+            })?;
+        verify::proof(id, &v, b)
+    }
+}

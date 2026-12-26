@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { SessionNotice } from "../components/SessionNotice";
 import type { Capabilities, UserProfile } from "../types/api";
@@ -41,7 +41,7 @@ const admin: UserProfile = {
 };
 
 function Probe() {
-  const { user, sessionError, sessionRetrying, refreshUser, login } =
+  const { user, sessionError, sessionRetrying, refreshUser, login, logout } =
     useAuth();
   return (
     <div>
@@ -51,6 +51,10 @@ function Probe() {
       <button type="button" onClick={() => void refreshUser()}>
         Обновить
       </button>
+      <span data-testid="assurance">{String(user?.mfa_verified)}</span>
+      <span data-testid="admin-gate">{String(user?.admin_mfa_required)}</span>
+      <button type="button" onClick={() => void logout()}>Выйти</button>
+      <button type="button" onClick={() => void refreshUser({ resetAssuranceFor: user?.id })}>Сброс фактора</button>
       <button type="button" onClick={() => void login("admin_test", "pw")}>
         Войти в тесте
       </button>
@@ -77,6 +81,38 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AuthContext session resilience", () => {
+  it("does not restore a signed-out profile when an older read completes", async () => {
+    apiMock.getMe.mockResolvedValue(admin);
+    renderProvider();
+    await waitFor(() => expect(screen.getByTestId("user").textContent).toBe("admin_test"));
+    let finish!: (value: UserProfile) => void;
+    apiMock.getMe.mockReturnValueOnce(new Promise<UserProfile>((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+    fireEvent.click(screen.getByRole("button", { name: "Выйти" }));
+    await waitFor(() => expect(screen.getByTestId("user").textContent).toBe("anonymous"));
+    await act(async () => finish(admin));
+    expect(screen.getByTestId("user").textContent).toBe("anonymous");
+    expect(screen.getByTestId("retrying").textContent).toBe("false");
+  });
+
+  it("does not restore known-revoked assurance after an outage or an outdated read", async () => {
+    apiMock.getCapabilities.mockResolvedValue({ ...capabilities, admin_mfa_required: true });
+    const assured = { ...admin, mfa_verified: true, admin_mfa_required: false };
+    apiMock.getMe.mockResolvedValue(assured);
+    renderProvider();
+    await waitFor(() => expect(screen.getByTestId("assurance").textContent).toBe("true"));
+    let finish!: (value: UserProfile) => void;
+    apiMock.getMe.mockReturnValueOnce(new Promise<UserProfile>((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+    apiMock.getMe.mockRejectedValueOnce({ status: 503 });
+    fireEvent.click(screen.getByRole("button", { name: "Сброс фактора" }));
+    await waitFor(() => expect(screen.getByTestId("error").textContent).toContain("503"));
+    await act(async () => finish(assured));
+    expect(screen.getByTestId("user").textContent).toBe("admin_test");
+    expect(screen.getByTestId("assurance").textContent).toBe("false");
+    expect(screen.getByTestId("admin-gate").textContent).toBe("true");
+  });
+
   it("keeps the current user on 503 and retries without a reload", async () => {
     apiMock.getMe.mockResolvedValue(admin);
     renderProvider();

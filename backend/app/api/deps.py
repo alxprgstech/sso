@@ -258,9 +258,11 @@ async def get_optional_current_user(
         return None
     try:
         session = await get_current_session(request, db, settings)
-        return await get_current_user(request, session, db, settings)
-    except Exception:
+    except AuthenticationException:
         return None
+    # An unavailable database or a rejected origin/authorization is not an
+    # anonymous request. Preserve its typed response and do not send mail.
+    return await get_current_user(request, session, db, settings)
 
 
 async def require_admin_user(

@@ -8,6 +8,7 @@ import hashlib
 import json
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -106,7 +107,11 @@ class FakeResponse:
     def __init__(self, status_code: int, data: dict):
         self.status_code = status_code
         self._data = data
+        self.headers = {}
         self.content = json.dumps(data).encode()
+
+    async def aiter_bytes(self, chunk_size):
+        yield self.content
 
     def json(self):
         return self._data
@@ -125,10 +130,12 @@ class FakeAsyncClient:
     async def __aexit__(self, exc_type, exc, tb):
         return False
 
-    async def post(self, url, auth=None, json=None):
+    @asynccontextmanager
+    async def stream(self, method, url, auth=None, json=None):
+        assert method == "POST"
         self.calls.append({"url": url, "auth": auth, "json": json})
         assert self.response is not None
-        return self.response
+        yield self.response
 
 
 def test_create_step_up_request_builds_pkce_and_binds_state():

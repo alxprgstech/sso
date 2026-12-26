@@ -103,7 +103,8 @@ function readStoredGrant(): StoredSessionGrant | null {
 
 class ApiClient {
   private csrfToken: string | null = null;
-  private sessionReadGrant: string | null = null;
+  private sessionReadGrant: StoredSessionGrant | null = null;
+  private sessionGeneration = 0;
   private pendingReadProofs = new Map<string, Promise<SecurityAuthorization>>();
   private reauthenticationHandler:
     | ((action: string, digest: string) => Promise<SecurityAuthorization>)
@@ -116,6 +117,23 @@ class ApiClient {
   }
 
   clearSessionReadGrant() {
+    this.sessionGeneration++;
+    this.pendingReadProofs.clear();
+    this.forgetSessionReadGrant();
+  }
+
+  private assertSameSession(generation: number, endpoint: string) {
+    if (generation !== this.sessionGeneration) {
+      throw new ApiError({
+        status: 409,
+        code: "session_changed",
+        route: canonicalRoute(endpoint),
+        message: "Контекст сессии изменился. Повторите запрос.",
+      });
+    }
+  }
+
+  private forgetSessionReadGrant() {
     this.sessionReadGrant = null;
     try {
       globalThis.sessionStorage?.removeItem(SESSIONS_READ_GRANT_KEY);
@@ -128,10 +146,10 @@ class ApiClient {
     const parsed = proof.expires_at ? Date.parse(proof.expires_at) : NaN;
     const expiresAt = Number.isFinite(parsed) ? parsed : Date.now() + 5 * 60 * 1000;
     if (expiresAt <= Date.now()) {
-      this.clearSessionReadGrant();
+      this.forgetSessionReadGrant();
       return;
     }
-    this.sessionReadGrant = proof.authorization;
+    this.sessionReadGrant = { authorization: proof.authorization, expiresAt };
     try {
       globalThis.sessionStorage?.setItem(
         SESSIONS_READ_GRANT_KEY,
@@ -143,14 +161,16 @@ class ApiClient {
   }
 
   private storedSessionReadGrant(): string | null {
-    if (this.sessionReadGrant) return this.sessionReadGrant;
+    if (this.sessionReadGrant && isFutureTimestamp(this.sessionReadGrant.expiresAt)) {
+      return this.sessionReadGrant.authorization;
+    }
     const stored = readStoredGrant();
     if (!stored) {
-      this.clearSessionReadGrant();
+      this.forgetSessionReadGrant();
       return null;
     }
-    this.sessionReadGrant = stored.authorization;
-    return this.sessionReadGrant;
+    this.sessionReadGrant = stored;
+    return stored.authorization;
   }
 
   async startReauthentication(action: string, payload_hash: string, current_password: string): Promise<SecurityAuthorization> {
@@ -162,7 +182,7 @@ class ApiClient {
   }
 
   setCsrfToken(token: string | null) {
-    if (this.csrfToken !== token) this.clearSessionReadGrant();
+    if (this.csrfToken !== token || token === null) this.clearSessionReadGrant();
     this.csrfToken = token;
   }
 
@@ -225,6 +245,7 @@ class ApiClient {
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}, allowReauthentication = true): Promise<T> {
+    let generation = this.sessionGeneration;
     const headers = new Headers(options.headers || {});
     headers.set("Accept", "application/json");
 
@@ -250,9 +271,14 @@ class ApiClient {
     });
 
     // Обновляем CSRF токен, если сервер прислал его в заголовке
+    this.assertSameSession(generation, endpoint);
     const newCsrf = response.headers.get("X-CSRF-Token");
-    if (newCsrf) {
+    if (newCsrf && newCsrf !== this.csrfToken) {
+      // On initial reload, keep the tab's grant; a known session transition
+      // invalidates both stored and still-pending authorizations.
+      if (this.csrfToken !== null) this.clearSessionReadGrant();
       this.csrfToken = newCsrf;
+      generation = this.sessionGeneration;
     }
 
     if (!response.ok) {
@@ -275,7 +301,8 @@ class ApiClient {
       if (errorCode === "reauthentication_required" && allowReauthentication && this.reauthenticationHandler) {
         const digest = await requestDigest(typeof options.body === "string" ? options.body : "");
         // A rejected grant is stale, expired or bound to an old revision.
-        if (sessionRead) this.clearSessionReadGrant();
+        this.assertSameSession(generation, endpoint);
+        if (sessionRead) this.forgetSessionReadGrant();
         const action = `${method} ${endpoint}`;
         let proofRequest = sessionRead
           ? this.pendingReadProofs.get(`${action}\u0000${digest}`)
@@ -287,11 +314,14 @@ class ApiClient {
             // because each one-use write proof authorises exactly one request.
             const key = `${action}\u0000${digest}`;
             this.pendingReadProofs.set(key, proofRequest);
-            const forget = () => this.pendingReadProofs.delete(key);
+            const forget = () => {
+              if (this.pendingReadProofs.get(key) === proofRequest) this.pendingReadProofs.delete(key);
+            };
             proofRequest.then(forget, forget);
           }
         }
         const proof = await proofRequest;
+        this.assertSameSession(generation, endpoint);
         if (sessionRead) this.rememberSessionReadGrant(proof);
         headers.set("X-Reauthentication", proof.authorization);
         return this.request<T>(endpoint, { ...options, headers }, false);
@@ -313,8 +343,10 @@ class ApiClient {
     try {
       const payload: unknown = await response.json();
       if (!payload || typeof payload !== "object") throw new Error("Invalid JSON contract");
+      this.assertSameSession(generation, endpoint);
       return payload as T;
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
       captureContractFailure();
       throw new ApiError({
         message: "Некорректный ответ сервера",

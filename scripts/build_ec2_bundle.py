@@ -118,6 +118,8 @@ def main() -> None:
             )
         finally:
             subprocess.run(["docker", "rm", container], check=True)
+        # Versioned with nginx.conf: normal install/update/rollback switch both atomically.
+        shutil.copyfile(ROOT / "deploy/ec2/maintenance.html", stage / "public/maintenance.html")
         if list((stage / "public").rglob("*.map")):
             raise ValueError("Source maps must not enter deployment")
         identity = json.loads((stage / "public/build-info.json").read_text())

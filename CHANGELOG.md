@@ -7,6 +7,19 @@
 
 ## [Unreleased]
 
+### Добавлено
+
+- #45: автономный адаптивный maintenance 503 с оригинальной SVG и отдельной CSP, доставляемый штатной установкой и обновлением.
+- #66–#69: общий контракт SDK и подписанные синтетические векторы, async-first Python SDK с совместимым sync API, новый Rust SDK (reqwest/rustls, Axum/Tower), дифференциальная и current/previous OP приёмка.
+- #70: Markdown для четырёх публичных legal routes; negotiating GET/HEAD, Vary/ETag, no-store ошибок, без новых прав.
+
+### Безопасность
+
+- #62–#64: OIDC ограничен действующей full session, канонический scope, query-only response mode и явный отказ неподдерживаемой ACR negotiation. Дополнительная locked проверка MFA/idle.
+- Повторный аудит #48/#49/#50/#58/#59/#65: race-safe session/profile/step-up state, pool timeout, migration collision fence и email ownership. Строгая валидация токенов, JOSE, JWKS и bounded stale в обоих SDK.
+- Исправления зависимостей filelock, Vite/eslint/транзитивные pins из #72 и parse5; точечная проверка не-секретных fingerprints без отключения scanner.
+- #56: default-on MFA в документах и draft Terms; новая версия требует отдельного согласия пользователя после утверждения владельцем.
+
 ### Исправлено
 
 - #55: `PATCH /api/v1/admin/users/{id}` перечитывает пользователя с `populate_existing` после commit, поэтому возвращает фактические роли, согласованные с `user_roles` PostgreSQL.

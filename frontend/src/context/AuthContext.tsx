@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { Capabilities, LoginResponse, UserProfile } from "../types/api";
 
@@ -10,7 +10,7 @@ interface AuthContextType {
   sessionRetrying: boolean;
   login: (username: string, password: string) => Promise<LoginResponse>;
   logout: () => Promise<void>;
-  refreshUser: () => Promise<void>;
+  refreshUser: (options?: { resetAssuranceFor?: string }) => Promise<void>;
   refreshCapabilities: () => Promise<void>;
 }
 
@@ -47,6 +47,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [sessionRetrying, setSessionRetrying] = useState<boolean>(false);
 
+  // Only the most recent profile read in the current login/logout generation may publish.
+  const profileVersion = useRef(0);
+
   const refreshCapabilities = async () => {
     try {
       const caps = await api.getCapabilities();
@@ -56,13 +59,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
-  const refreshUser = async () => {
+  const refreshUser = async (options?: { resetAssuranceFor?: string }) => {
+    const version = ++profileVersion.current;
+    const owner = options?.resetAssuranceFor;
+    if (owner) {
+      // A successful password change already revoked this session's assurance.
+      // Keep that known fact even if /me is temporarily unavailable (#48/#58).
+      setUser((previous) =>
+        previous?.id === owner
+          ? {
+              ...previous,
+              mfa_verified: false,
+              mfa_method: null,
+              admin_mfa_required:
+                previous.admin_mfa_required ||
+                (capabilities?.admin_mfa_required !== false &&
+                  (previous.is_superuser || previous.roles.includes("admin"))),
+            }
+          : previous,
+      );
+    }
     setSessionRetrying(true);
     try {
       const me = await api.getMe();
+      if (version !== profileVersion.current) return;
       setUser(me);
       setSessionError(null);
     } catch (error: unknown) {
+      if (version !== profileVersion.current) return;
       if (errorStatus(error) === 401) {
         setUser(null);
         setSessionError(null);
@@ -72,7 +96,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         setSessionError(sessionFailureMessage(error));
       }
     } finally {
-      setSessionRetrying(false);
+      if (version === profileVersion.current) setSessionRetrying(false);
     }
   };
 
@@ -103,6 +127,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const logout = async () => {
     await api.logout();
+    ++profileVersion.current;
+    setSessionRetrying(false);
     setUser(null);
     setSessionError(null);
     await refreshCapabilities();

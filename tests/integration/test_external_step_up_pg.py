@@ -613,6 +613,8 @@ async def test_installed_sdk_creates_and_redeems_real_step_up(
         client_id=rp.client_id,
         client_secret=CLIENT_SECRET,
         expected_issuer="https://auth.alxprgs.tech",
+        transport_profile="local",
+        step_up_frontend_url=step_up_profile.FRONTEND_URL,
     )
     request = await sdk.create_step_up_request(
         action=ACTION,

@@ -104,3 +104,20 @@ if __name__ == "__main__":
     test_id_token_rejected_as_access_token()
     test_oauth_authorize_endpoint_redirects_unauthenticated()
     print("ALL OIDC PROTOCOL TESTS PASSED!")
+
+
+def test_canonical_scope_obeys_strict_signed_token_profile():
+    from app.core.token_profiles import _validate_access_profile
+    from app.services.oidc_scope import canonical_scope
+
+    allowed = "openid custom:future profile"
+    canonical = canonical_scope("  custom:future  openid custom:future ", allowed)
+    assert canonical == "custom:future openid"
+    _validate_access_profile({"scope": canonical})
+    for invalid in ("", " ", "openid\tprofile", "openid\u00a0profile", "openid not_allowed"):
+        with pytest.raises(OAuthErrorException) as exc_info:
+            canonical_scope(invalid, allowed)
+        assert exc_info.value.error == "invalid_scope"
+    # Invalid scope-token grammar is not made safe by a misconfigured client.
+    with pytest.raises(OAuthErrorException):
+        canonical_scope('open"id', 'open"id')

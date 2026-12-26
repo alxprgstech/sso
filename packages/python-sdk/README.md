@@ -51,7 +51,7 @@ async def complete_callback(code, received_state, saved_flow):
 
 Возвращённый `WebSessionInfo` содержит проверенный `user` и токены. Храните его на сервере; браузеру выдавайте случайный непрозрачный ID в host-only Secure/HttpOnly cookie. Не печатайте токены, не передавайте их в URL страницы приложения и не сохраняйте в localStorage/sessionStorage. Обрабатывайте protocol error callback, не принимая его как успешный вход. Трёхэлементный `generate_authorization_url` сохранён для совместимости, но не рекомендуется: он не возвращает nonce для безопасного callback.
 
-`refresh_token` выполняет ротацию; заменяйте сохранённый refresh немедленно и атомарно. Повтор старого refresh отзывает семейство. `revoke_token` относится к OAuth refresh grants, а не к OP browser cookie. `create_logout_url(id_token_hint, post_logout_redirect_uri, state)` требует ID Token текущей RP-сессии и заранее зарегистрированный точный redirect. RP также удаляет свою локальную сессию; logout OP не является back-channel уведомлением всех RP.
+`refresh_token` — совместимый низкоуровневый обмен; предпочтительный `refresh(..., expected_subject=...)` проверяет новые токены и subject. Заменяйте сохранённый refresh немедленно и атомарно. Повтор старого refresh отзывает семейство. `revoke_token` относится к OAuth refresh grants, а не к OP browser cookie. `create_logout_url(id_token_hint, post_logout_redirect_uri, state)` требует ID Token текущей RP-сессии и заранее зарегистрированный точный redirect. RP также удаляет свою локальную сессию; logout OP не является back-channel уведомлением всех RP.
 
 ## Transaction step-up
 
@@ -98,3 +98,51 @@ def admin(user: UserClaims = Depends(security.require_role("admin"))):
 ## Unreleased: transport policy
 
 SSOClient по умолчанию принимает только HTTPS, certificate verification обязательна. `verify_ssl=False` запрещён в любом профиле. Для локального HTTP явно передайте `transport_profile="local"`; допустимы только localhost и loopback IP, включая IPv6. Это несовместимое изменение, VERSION 0.3.0. Не выводите server URL с userinfo; userinfo/query/fragment в URL сервера отвергаются. Demo uses `SSO_TRANSPORT_PROFILE=local` только для локального стенда.
+
+## Асинхронный API и договор SDK v1 (#67)
+
+Экземпляр `SSOClient` создаётся один раз на event loop; `async with client` или
+`await client.aclose()` в shutdown приложения освобождает пул. По умолчанию:
+TLS с проверкой сертификата, 5 с на соединение и общий async дедлайн 15 с, без
+HTTP redirects, неявного proxy и переноса cookies между пользователями.
+Sync compatibility использует ограничение размера/deadline на чтение тела и timeout ожидания заголовков, не запускайте sync API в event loop. Проверенные метаданные discovery кэшируются; JWKS ограничен 64 КиБ и 16 ключами.
+При временной недоступности сети/5xx допустим только ограниченный stale cache.
+Некорректный набор ключей и HTTP 4xx не являются основанием для stale.
+Подмена issuer или endpoint блокируется. ALXPRGS SDK поддерживает канонические
+пути под явно настроенным transport или issuer. Установите `expected_issuer`
+явно, если транспорт (в том числе loopback) отличается от идентичности OP.
+
+```python
+async with SSOClient(transport_url, client_id, expected_issuer=issuer) as client:
+    metadata = await client.discovery()
+    user = await client.validate_access_token(access_token, audience=resource_id)
+    identity = await client.validate_id_token(id_token, nonce=saved_nonce)
+```
+
+Проверенный `user.amr`, `acr`, `auth_time`, `security_revision` информируют RP;
+объектные права и политику приложения SDK не выбирает. Для FastAPI есть
+асинхронные `Depends(security.require_user())`, `require_role`, `require_scope`.
+Неверный Bearer даёт 401, недостаточные права дают 403, недоступные ключи
+и другие временные отказы проверяющего сервиса дают 503 (не ложный logout).
+Существующие синхронные `verify_*` и `get_current_user` остаются для совместимости;
+не вызывайте их в event loop. Вместо устаревшего `generate_authorization_url`
+используйте `begin_flow` либо `start_authorization` с сохранением nonce.
+Хранение RP-сессии не входит в SDK.
+
+[Полный async callback с одноразовым состоянием и HttpOnly cookie](examples/async_callback.py)
+работает на HTTPS в одном процессе. Задайте `SSO_URL`, `SSO_ISSUER`,
+`SSO_CLIENT_ID`, `SSO_REDIRECT_URI` (фиксированный адрес этого callback),
+при необходимости `SSO_CLIENT_SECRET`. Не включайте access-логи с query строки:
+authorization code и state находятся в URL callback. Для production реализуйте
+`FlowStore.put/take` с TTL, привязкой к браузеру и атомарным однократным извлечением.
+После обмена храните токены только на сервере RP; результат `refresh(..., expected_subject=...)`
+заменяет прежний набор после проверки, `revoke_token` отзывает заданный токен. Logout URL
+содержит конфиденциальный hint: не логируйте URL и не помещайте его в HTML.
+
+Для транзакции используйте `create_step_up_request` → `consume_step_up_proof`;
+только успешный server-side redeem обеспечивает одноразовость. Отдельная
+`verify_step_up_proof` проверяет уже полученный proof, но сама по себе **не**
+подтверждает одноразовое погашение. Если frontend OP и его issuer находятся
+на разных origins, задайте явно `step_up_frontend_url`; URL шага принимается
+только под ожидаемым origin и с точным request token. Не выводите `model_dump()`
+секретных типов: redaction распространяется на repr, а не на явную сериализацию.

@@ -85,6 +85,7 @@ async def test_oidc_service_issues_isolated_codes_for_two_clients_unit():
         client_id=client1_id,
         client_name="Analytics Portal",
         client_type="public",
+        allowed_scopes="openid profile email",
         is_active=True,
     )
     oidc_client_1.redirect_uris = [
@@ -98,6 +99,7 @@ async def test_oidc_service_issues_isolated_codes_for_two_clients_unit():
         client_id=client2_id,
         client_name="Docs Portal",
         client_type="public",
+        allowed_scopes="openid profile email",
         is_active=True,
     )
     oidc_client_2.redirect_uris = [

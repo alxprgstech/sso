@@ -74,3 +74,28 @@ def test_anonymous_email_request_with_duplicate_rows_returns_neutral_200(monkeyp
     assert response.json()["status"] == "ok"
     assert "Если указанный адрес зарегистрирован" in response.json()["message"]
     sent.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_optional_identity_does_not_convert_policy_or_infrastructure_errors_to_anonymous(
+    monkeypatch,
+):
+    from app.api import deps
+    from app.core.exceptions import AuthenticationException, AuthorizationException
+    from sqlalchemy.exc import TimeoutError as DatabasePoolTimeout
+
+    request = SimpleNamespace(cookies={"session": "synthetic"})
+    monkeypatch.setattr(deps, "get_cookie_name", lambda *_args: "session")
+    monkeypatch.setattr(
+        deps, "get_current_session", AsyncMock(side_effect=AuthenticationException())
+    )
+    assert await deps.get_optional_current_user(request, object(), get_settings()) is None
+
+    monkeypatch.setattr(deps, "get_current_session", AsyncMock(side_effect=DatabasePoolTimeout()))
+    with pytest.raises(DatabasePoolTimeout):
+        await deps.get_optional_current_user(request, object(), get_settings())
+
+    monkeypatch.setattr(deps, "get_current_session", AsyncMock(return_value=object()))
+    monkeypatch.setattr(deps, "get_current_user", AsyncMock(side_effect=AuthorizationException()))
+    with pytest.raises(AuthorizationException):
+        await deps.get_optional_current_user(request, object(), get_settings())

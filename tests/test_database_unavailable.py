@@ -11,6 +11,7 @@ from app.logging_config import SafeFormatter
 from app.main import app
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import DataError, IntegrityError, OperationalError, ProgrammingError
+from sqlalchemy.exc import TimeoutError as DatabasePoolTimeout
 
 FORBIDDEN_MARKERS = (
     "select ",
@@ -89,6 +90,21 @@ def test_me_returns_safe_json_503_when_database_is_unavailable(failing_client, c
     logs = "\n".join(SafeFormatter().format(record) for record in caplog.records).lower()
     assert all(marker not in logs for marker in FORBIDDEN_MARKERS)
     assert "database_unavailable" in logs
+
+
+def test_database_checkout_timeout_uses_safe_temporary_error_only(failing_client):
+    client, override = failing_client
+    client.cookies.set("alx_session", "synthetic")
+    override(DatabasePoolTimeout("db.internal checkout timeout"))
+    response = client.get("/api/v1/auth/me")
+    assert response.status_code == 503
+    assert response.json()["error"] == "service_unavailable"
+    assert_safe_error_body(response)
+
+    override(TimeoutError("non-database timeout"))
+    response = client.get("/api/v1/auth/me")
+    assert response.status_code == 500
+    assert "service_unavailable" not in response.text
 
 
 def test_registration_returns_safe_json_503_when_database_is_unavailable(failing_client):

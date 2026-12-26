@@ -1,0 +1,17 @@
+{
+  "privacy_markdown_bytes": 5286,
+  "html_plus_referenced_js_css_bytes": 450450,
+  "resource_count": 5,
+  "render_samples": 3000,
+  "render_median_us": 52.66,
+  "render_p95_us": 90.66,
+  "nginx": "1.26.3",
+  "browser_checks": [
+    "desktop-light",
+    "desktop-dark",
+    "mobile-light",
+    "mobile-dark"
+  ],
+  "tls_trusted": true,
+  "edge_tests": "4 documents x HTML/MD/override/HEAD/304/bad query/cache; 5 SPA routes, JSON API, OIDC discovery unchanged; 5 maintenance routes with backend stopped; resume"
+}

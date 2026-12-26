@@ -1,0 +1,2 @@
+include examples/async_callback.py
+include tests/contract_process.py tests/run_contract_vectors.py tests/run_contract_flow.py

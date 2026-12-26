@@ -18,10 +18,12 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as DatabasePoolTimeout
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.background import BackgroundTask
 
+from app.api.public_documents import router as public_documents_router
 from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
 from app.api.mfa import router as mfa_router
@@ -104,6 +106,7 @@ app = TelemetryFastAPI(
     lifespan=lifespan,
 )
 app.include_router(privacy_router)
+app.include_router(public_documents_router)
 
 app.include_router(reauthentication_router)
 app.include_router(step_up_router)
@@ -245,6 +248,13 @@ async def _safe_database_unavailable_response(request: Request) -> JSONResponse:
         },
         headers=headers,
     )
+
+
+@app.exception_handler(DatabasePoolTimeout)
+async def safe_database_pool_timeout(request: Request, exc: DatabasePoolTimeout):
+    # Pool checkout can fail even when the database itself accepts connections.
+    # Do not classify arbitrary asyncio, transport, or application timeouts as DB failures.
+    return await _safe_database_unavailable_response(request)
 
 
 @app.exception_handler(OperationalError)
@@ -460,7 +470,7 @@ async def oidc_configuration() -> dict[str, Any]:
             "email_verified",
             "roles",
         ],
-        "acr_values_supported": [
+        "external_step_up_acr_values_supported": [
             "reauth_basic",
             "reauth_mfa",
             "reauth_strict",

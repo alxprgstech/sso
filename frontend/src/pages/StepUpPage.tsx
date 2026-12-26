@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -148,6 +149,12 @@ export function StepUpPage() {
   const location = useLocation();
   const match = TOKEN_PATTERN.exec(location.pathname);
   const token = match?.[1] ?? "";
+  // Factor inputs, operation details and timers belong to exactly one transaction.
+  return <StepUpTransaction key={token} token={token} returnPath={location.pathname} />;
+}
+
+function StepUpTransaction({ token, returnPath }: { token: string; returnPath: string }) {
+  const operation = useRef<AbortController | null>(null);
   const [details, setDetails] = useState<StepUpDetails | null>(null);
   const [screen, setScreen] = useState<Screen>("loading");
   const [selectedPlan, setSelectedPlan] = useState("");
@@ -177,7 +184,13 @@ export function StepUpPage() {
   }, [token]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    operation.current = controller;
     void load();
+    return () => {
+      controller.abort();
+      operation.current = null;
+    };
   }, [load]);
 
   useEffect(() => {
@@ -286,10 +299,15 @@ export function StepUpPage() {
       if (!navigator.credentials) {
         throw new Error("Браузер не поддерживает Passkey");
       }
+      const controller = operation.current;
+      if (!controller || controller.signal.aborted) return;
       const options = await api.getStepUpPasskeyOptions(token, plan.id);
-      const assertion = await navigator.credentials.get(
-        prepareRequestOptions(options),
-      );
+      if (controller.signal.aborted) return;
+      const assertion = await navigator.credentials.get({
+        ...prepareRequestOptions(options),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       if (!assertion) {
         throw new Error("Аутентификатор не подтвердил запрос");
       }
@@ -328,8 +346,9 @@ export function StepUpPage() {
     try {
       await api.logout();
     } finally {
-      const returnTo = encodeURIComponent(location.pathname);
-      window.location.assign(`/login?return_to=${returnTo}`);
+      if (operation.current && !operation.current.signal.aborted) {
+        window.location.assign(`/login?return_to=${encodeURIComponent(returnPath)}`);
+      }
     }
   }
 
