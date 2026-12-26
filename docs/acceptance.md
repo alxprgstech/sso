@@ -6,6 +6,12 @@
 
 Локально: Ruff/format, mypy 86 files; unit 76/58/8; PostgreSQL новые 8 + recovery 1 + bootstrap/identity 9 + registration/email/privacy 4; migrations fresh/0016→0017/collision; frontend lint/typecheck/typecheck:tests/unit 20/components 85/build; Playwright 1 passed. Full hosted CI, merge, release, deploy и production не выполнялись; общая production-приёмка остаётся открытой и эти результаты её не подменяют.
 
+## SSO-AUDIT-BACKLOG-01 (этап 3/5) — локальная проверка 27.12.2026
+
+Ветка `new/sso-audit-backlog` от `origin/main` `ad327df`; code commit `c25a5c5f13d5e496097336828dbae7268a53c9cd`, Draft PR #74. Реализованы Issues #55, #58, #59, #60, #65: фактические роли PATCH admin users по PostgreSQL, обновление assurance/профиля после смены пароля без reload, последовательный StepUpPage password→второй фактор, условное нейтральное сообщение resend регистрации, честный lifecycle/аудит email verification без раскрытия аккаунта публично. Матрица и доказательства — [stage-3/README.md](tasks/sso-audit-backlog/stage-3/README.md), [evidence.md](tasks/sso-audit-backlog/stage-3/evidence.md), 10 визуальных скриншотов в `tasks/sso-audit-backlog/stage-3/screenshots/` (desktop/mobile, light/dark, проверены визуально).
+
+Локально: Ruff check/format 299 files; mypy 87 files; non-postgres 783 passed + lifecycle 1 passed; новые PG 15 passed; регрессии PG 9+12 passed; fresh migration 0001→0017; frontend lint/typecheck/typecheck:tests/unit 20/components 95/build; Playwright 7 passed; telemetry browser 9 passed; secret scan 4 pre-existing. Hosted CI вручную не запускался; merge/release/deploy/production, реальные рассылки и закрытие Issues не выполнялись. Общая production-приёмка остаётся открытой.
+
 ## DEPLOY-EC2-01 — локальная проверка 25.10.2026
 
 Ветка `new/ec2-deployment`, рабочее дерево; это не опубликованный release и не remote CI.
