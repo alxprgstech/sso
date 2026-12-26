@@ -5,12 +5,13 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import generate_csrf_token
 from app.config import Settings, get_settings
 from app.core.exceptions import AuthenticationException
+from app.core.identity import canonical_email
 from app.core.privacy import short_user_agent
 from app.core.security import (
     async_hash_password,
@@ -180,10 +181,12 @@ class AuthService:
         attempt = LoginAttempt(username, password, ip_address, user_agent)
 
         await AuthService._consume_login_limits(db, attempt, settings)
-        # Поиск пользователя по username или email
+        # Поиск: точный case-sensitive username, затем регистронезависимый email.
         stmt = (
             select(User)
-            .where((User.username == username) | (User.email == username))
+            .where(
+                (User.username == username) | (func.lower(User.email) == canonical_email(username))
+            )
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -398,7 +401,8 @@ class AuthService:
         )
         owner = await db.scalar(
             select(User.id).where(
-                (User.username == attempt.username) | (User.email == attempt.username)
+                (User.username == attempt.username)
+                | (func.lower(User.email) == canonical_email(attempt.username))
             )
         )
         if owner:

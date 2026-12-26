@@ -5,7 +5,7 @@
 
 ## Состояние схемы
 
-- Head: `0016_session_assurance` (`down_revision=0015_external_step_up`).
+- Head: `0017_canonical_email_uniqueness` (`down_revision=0016_session_assurance`); источник истины — `database_policy.SCHEMA_REVISION`.
 - Production startup сверяет `alembic_version` с `SCHEMA_REVISION` (`database_policy.py`) и проверяет, что runtime-роль БД без owner/superuser/DDL-прав.
 - Источник истины схемы — миграции; модели SQLAlchemy должны совпадать (тест `tests/integration/test_migration_drift_pg.py`).
 - `Base` добавляет `id` (UUID PK) и `created_at` (timestamptz) всем таблицам; naming convention задаёт имена ограничений.

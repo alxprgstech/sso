@@ -281,6 +281,10 @@ export function useAdminController(section: string | undefined) {
       setPageError("Укажите хотя бы один Redirect URI");
       return;
     }
+    if (uris.some((uri) => uri.length > 512)) {
+      setPageError("Каждый Redirect URI должен быть не длиннее 512 символов");
+      return;
+    }
     setMutationBusy(true);
     try {
       const levels = newStepUpLevels

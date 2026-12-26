@@ -201,6 +201,10 @@
     box-shadow: var(--shadow-dialog);
     overscroll-behavior: contain;
   }
+  .session-status {
+    @apply mx-auto w-full px-4 pt-4;
+    max-width: 72rem;
+  }
   .toast {
     @apply fixed right-4 bottom-4 flex max-w-sm items-center gap-3 rounded-lg border border-border bg-raised p-3 shadow-lg;
     z-index: var(--layer-toast);

@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.core.identity import canonical_email
 from app.core.security import async_verify_password, generate_random_token, hash_token
 from app.legal import REQUIRED_DOCUMENTS, validate_versions
 from app.models.audit import AuditEvent
@@ -511,10 +512,14 @@ async def erase_subject(db: AsyncSession, user: User, now: datetime) -> None:
                         AuditEvent.user_id == user.id,
                         AuditEvent.details["target_user_id"].as_string() == str(user.id),
                         AuditEvent.details["created_user_id"].as_string() == str(user.id),
-                        AuditEvent.details["identifier"]
-                        .as_string()
-                        .in_([user.username, user.email]),
-                        AuditEvent.details["username"].as_string() == user.username,
+                        func.lower(AuditEvent.details["identifier"].as_string()).in_(
+                            [
+                                user.username.strip().lower(),
+                                canonical_email(user.email),
+                            ]
+                        ),
+                        func.lower(AuditEvent.details["username"].as_string())
+                        == user.username.strip().lower(),
                     )
                 )
                 .with_for_update()
@@ -531,8 +536,8 @@ async def erase_subject(db: AsyncSession, user: User, now: datetime) -> None:
     await db.execute(
         delete(PendingRegistration).where(
             or_(
-                func.lower(PendingRegistration.email) == user.email.lower(),
-                func.lower(PendingRegistration.username) == user.username.lower(),
+                func.lower(PendingRegistration.email) == canonical_email(user.email),
+                func.lower(PendingRegistration.username) == user.username.strip().lower(),
             )
         )
     )

@@ -489,6 +489,7 @@ def test_browser_campaign_fails_closed_and_cleans_up(failure_stage, monkeypatch)
     if failure_stage >= 3:
         browser_command = calls[3][0]
         assert "e2e/appearance.spec.ts" in browser_command
+        assert "e2e/session-resilience.spec.ts" in browser_command
         assert "e2e/privacy.spec.ts" in browser_command
 
 

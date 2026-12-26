@@ -15,9 +15,10 @@ import os
 import sys
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.identity import canonical_email, validate_email, validate_username
 from app.core.rbac import ROLE_ADMIN, ROLE_USER
 from app.core.security import async_hash_password, validate_new_password
 from app.database import async_session_maker
@@ -74,8 +75,18 @@ async def execute_bootstrap(
         )
         return 0, msg
 
-    # 2. SETUP-06: Запрет повышения прав уже существующего обычного пользователя
-    user_check_stmt = select(User).where((User.username == username) | (User.email == email))
+    # 2. SETUP-06: Запрет повышения прав уже существующего обычного пользователя.
+    # Validate and canonicalize identity exactly like registration/admin paths.
+    try:
+        username = validate_username(username)
+        email = validate_email(email)
+    except ValueError as error:
+        return 1, f"[ERROR] {error}"
+
+    user_check_stmt = select(User).where(
+        (func.lower(User.username) == username.lower())
+        | (func.lower(User.email) == canonical_email(email))
+    )
     existing_user = (await session.execute(user_check_stmt)).scalar_one_or_none()
     if existing_user:
         msg = (

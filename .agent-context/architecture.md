@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | Backend | `backend/app` | FastAPI: OAuth 2.0/OIDC Provider, API аутентификации, MFA, администрирования, privacy |
 | Frontend | `frontend/src` | React 18 + TypeScript + Vite SPA; отдельный nginx-контейнер |
-| PostgreSQL | `backend/alembic` | Единственное хранилище состояния (16 миграций, head `0016_session_assurance`) |
+| PostgreSQL | `backend/alembic` | Единственное хранилище состояния (17 миграций, head `0017_canonical_email_uniqueness`) |
 | Python SDK | `packages/python-sdk` | `alxprgs-sso`: OIDC-клиент и FastAPI-интеграция |
 | Deployment | `deploy/`, `.github/workflows/` | Docker Compose (локально), EC2 + systemd/nginx (production), GitHub Actions CI/CD |
 

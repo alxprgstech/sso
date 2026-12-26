@@ -10,6 +10,7 @@ import {
 } from "react-router";
 import { MotionConfig } from "motion/react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { SessionNotice } from "./components/SessionNotice";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
@@ -224,6 +225,7 @@ function Content() {
   if (pathname === "/verify-email") return <VerifyEmailPage />;
   return (
     <AuthProvider>
+      <SessionNotice />
       <SessionRoutes />
       <ReauthenticationDialog />
     </AuthProvider>

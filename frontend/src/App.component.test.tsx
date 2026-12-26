@@ -83,7 +83,7 @@ beforeEach(() => {
     documents: [],
     required_versions: { terms: "2026-10-03", "data-consent": "2026-10-03" },
   });
-  apiMock.getMe.mockRejectedValue(new Error("No session"));
+  apiMock.getMe.mockRejectedValue({ status: 401 });
   apiMock.getSessions.mockResolvedValue([]);
   apiMock.logout.mockResolvedValue(undefined);
   apiMock.getAdminUsers.mockResolvedValue([]);
@@ -523,6 +523,24 @@ describe("server capabilities and account flows", () => {
       screen.queryByRole("link", { name: "Администрирование" }),
     ).toBeNull();
   });
+
+  it("keeps the login screen retryable after an initial 503 and recovers without reload", async () => {
+    apiMock.getMe.mockRejectedValueOnce({ status: 503 });
+    render(<App />);
+    expect(await screen.findByTestId("session-error")).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Вход в ALXPRGS" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Повторить" }),
+    ).toBeTruthy();
+    apiMock.getMe.mockResolvedValueOnce(admin);
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(
+      await screen.findByRole("heading", { name: "Профиль", level: 1 }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("session-error")).toBeNull();
+  });
 });
 
 // UI contracts use explicit API mocks; PostgreSQL/browser suites verify server security.
@@ -563,7 +581,7 @@ describe("redesign routing and feedback regressions", () => {
     expect(
       screen.getByRole("link", { name: "Администрирование" }),
     ).toBeTruthy();
-    apiMock.getMe.mockRejectedValue(new Error("No session"));
+    apiMock.getMe.mockRejectedValue({ status: 401 });
     fireEvent.click(screen.getByRole("button", { name: "Выйти" }));
     expect(
       await screen.findByRole("heading", { name: "Вход в ALXPRGS" }),

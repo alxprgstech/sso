@@ -123,9 +123,13 @@ frontend, manifest/checksums; сборка выполняется на runner, �
 
 ## 0.3.0: cross-application step-up
 
+*Историческое описание релиза; актуальная схема — текущий head из `database_policy.SCHEMA_REVISION`.*
+
 0.3.0 — MINOR-релиз: добавлена обратно совместимая возможность внешнего transaction step-up, миграция `0015_external_step_up`, новые SDK API и UI. Существующий OIDC login и внутренний `X-Reauthentication` не меняются. `FEATURE_EXTERNAL_STEP_UP_ENABLED`, все per-client `step_up_*` policies и миграционные поля по умолчанию выключены/пусты; release не включает ни одного клиента автоматически. Для активации нужны явное решение владельца, миграция, настройка конкретного confidential client и проверка фактических Password/TOTP/Passkey политик. Публикация пакета, tag и production deployment в этой задаче не выполнялись. Сборка wheel/sdist и изолированная установка — ниже и в [SDK](sdk.md).
 
-## Миграции текущей реализации: 0004_privacy…0010_registration_session
+## Миграции: текущий head и исторический диапазон
+
+Основная команда для текущей реализации — `alembic upgrade head`; актуальный head — `0017_canonical_email_uniqueness` (сверяйте с `database_policy.SCHEMA_REVISION`). Исторический диапазон релиза 0.3.0: `0004_privacy`…`0010_registration_session`.
 
 Новый контракт регистрации требует `terms_accepted=true`, `data_processing_consent=true` и актуальные `legal_versions` из публичного API. Обновите сторонние формы и API-клиенты вместе с frontend. Старые пользователи подтверждают документы после входа; новые SSO codes/tokens до этого не выдаются.
 

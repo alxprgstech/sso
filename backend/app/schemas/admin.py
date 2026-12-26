@@ -3,11 +3,29 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.identity import (
+    EMAIL_MIN_LENGTH,
+    EMAIL_PATTERN,
+    USERNAME_MIN_LENGTH,
+    USERNAME_PATTERN,
+    validate_email,
+    validate_username,
+)
+from app.core.limits import (
+    EMAIL_MAX_LENGTH,
+    OIDC_CLIENT_NAME_MAX_LENGTH,
+    OIDC_REDIRECT_URI_MAX_LENGTH,
+    ROLE_NAME_MAX_LENGTH,
+    USERNAME_MAX_LENGTH,
+)
 from app.core.security import validate_new_password
+
+RoleName = Annotated[str, Field(min_length=1, max_length=ROLE_NAME_MAX_LENGTH)]
+RedirectUri = Annotated[str, Field(max_length=OIDC_REDIRECT_URI_MAX_LENGTH)]
 
 STEP_UP_ASSURANCE_LEVELS = frozenset(
     {"reauth_basic", "reauth_mfa", "reauth_strict", "reauth_password_mfa"}
@@ -28,20 +46,50 @@ def _validate_actions(value: list[str]) -> None:
 
 
 class AdminUserCreateRequest(BaseModel):
-    username: str = Field(..., min_length=3, max_length=64)
-    email: str = Field(..., min_length=5, max_length=255)
+    username: str = Field(
+        ...,
+        min_length=USERNAME_MIN_LENGTH,
+        max_length=USERNAME_MAX_LENGTH,
+        pattern=USERNAME_PATTERN,
+    )
+    email: str = Field(
+        ...,
+        min_length=EMAIL_MIN_LENGTH,
+        max_length=EMAIL_MAX_LENGTH,
+        pattern=EMAIL_PATTERN,
+    )
     password: str = Field(..., min_length=15, max_length=128)
     _password_policy = field_validator("password")(validate_new_password)
-    roles: list[str] = ["user"]
+    roles: list[RoleName] = ["user"]
     is_superuser: bool = False
+
+    @field_validator("username")
+    @classmethod
+    def username_policy(cls, value: str) -> str:
+        return validate_username(value)
+
+    @field_validator("email")
+    @classmethod
+    def email_policy(cls, value: str) -> str:
+        return validate_email(value)
 
 
 class AdminUserUpdateRequest(BaseModel):
-    email: str | None = Field(None, min_length=5, max_length=255)
+    email: str | None = Field(
+        None,
+        min_length=EMAIL_MIN_LENGTH,
+        max_length=EMAIL_MAX_LENGTH,
+        pattern=EMAIL_PATTERN,
+    )
     is_active: bool | None = None
     is_superuser: bool | None = None
-    roles: list[str] | None = None
+    roles: list[RoleName] | None = None
     new_password: str | None = Field(None, min_length=15, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def email_policy(cls, value: str | None) -> str | None:
+        return validate_email(value) if value is not None else None
 
     @field_validator("new_password")
     @classmethod
@@ -64,9 +112,9 @@ class AdminUserResponse(BaseModel):
 
 
 class AdminClientCreateRequest(BaseModel):
-    client_name: str = Field(..., min_length=2, max_length=128)
+    client_name: str = Field(..., min_length=2, max_length=OIDC_CLIENT_NAME_MAX_LENGTH)
     client_type: str = Field("confidential", pattern="^(confidential|public)$")
-    redirect_uris: list[str] = Field(..., min_length=1)
+    redirect_uris: list[RedirectUri] = Field(..., min_length=1)
     allowed_scopes: list[str] = Field(
         default_factory=lambda: ["openid", "profile", "email"], min_length=1, max_length=3
     )

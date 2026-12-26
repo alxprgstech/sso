@@ -6,6 +6,8 @@ interface AuthContextType {
   user: UserProfile | null;
   capabilities: Capabilities | null;
   isLoading: boolean;
+  sessionError: string | null;
+  sessionRetrying: boolean;
   login: (username: string, password: string) => Promise<LoginResponse>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -14,12 +16,36 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function errorStatus(error: unknown): number | null {
+  if (typeof error !== "object" || error === null || !("status" in error)) {
+    return null;
+  }
+  const status = (error as { status?: unknown }).status;
+  return typeof status === "number" && Number.isFinite(status) ? status : null;
+}
+
+function sessionFailureMessage(error: unknown): string {
+  const status = errorStatus(error);
+  if (status === null) {
+    return "Не удалось связаться с сервером. Проверьте подключение и повторите попытку.";
+  }
+  if (status === 403) {
+    return "Доступ к данным сессии ограничен (403). Повторите попытку или войдите снова.";
+  }
+  if (status >= 500) {
+    return `Сервис временно недоступен (${status}). Сессия сохранена; повторите попытку позже.`;
+  }
+  return `Не удалось обновить данные сессии (${status}). Повторите попытку.`;
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [sessionRetrying, setSessionRetrying] = useState<boolean>(false);
 
   const refreshCapabilities = async () => {
     try {
@@ -31,11 +57,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const refreshUser = async () => {
+    setSessionRetrying(true);
     try {
       const me = await api.getMe();
       setUser(me);
-    } catch {
-      setUser(null);
+      setSessionError(null);
+    } catch (error: unknown) {
+      if (errorStatus(error) === 401) {
+        setUser(null);
+        setSessionError(null);
+      } else {
+        // Keep the known user on 5xx/network/403; only an explicit 401 proves
+        // the server session is invalid. Never log response bodies or tokens.
+        setSessionError(sessionFailureMessage(error));
+      }
+    } finally {
+      setSessionRetrying(false);
     }
   };
 
@@ -55,6 +92,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   ): Promise<LoginResponse> => {
     const res = await api.login(username, password);
     if ("user" in res) {
+      // Render the authenticated shell immediately; a transient /me failure
+      // must not turn a successful login into a false logout.
+      setUser(res.user);
+      setSessionError(null);
       await refreshUser();
     }
     return res;
@@ -63,6 +104,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const logout = async () => {
     await api.logout();
     setUser(null);
+    setSessionError(null);
     await refreshCapabilities();
   };
 
@@ -72,6 +114,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         user,
         capabilities,
         isLoading,
+        sessionError,
+        sessionRetrying,
         login,
         logout,
         refreshUser,

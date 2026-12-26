@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+### Исправлено
+
+- #49: временная недоступность PostgreSQL отдаётся структурированным JSON `503` (`service_unavailable`, для `/oauth/*` — `temporarily_unavailable`) с `Retry-After: 2`; SQL/DSN/текст исключения не попадают в ответ/логи, `IntegrityError` остаётся `409`, `ProgrammingError`/`DataError` не маскируются, восстановление без перезапуска процесса; ADR-0040.
+- #50: единая канонизация email `strip().lower()` во всех путях записи/поиска, регистронезависимый email-вход до 255 символов при сохранении регистрозависимости username, миграция `0017_canonical_email_uniqueness` с проверкой коллизий без слияния/удаления аккаунтов, безопасные legacy-дубликаты в email verification и privacy erasure; ADR-0041.
+- #51: лимиты Pydantic-схем согласованы с колонками PostgreSQL через `core/limits.py` (redirect URIs 512, passkey name 128, roles 50, email 255) — 422 вместо 500 на превышении.
+- #48: `refreshUser` различает 401 и временные 5xx/network/403: сохраняет пользователя, показывает повторяемую ошибку `SessionNotice` и восстанавливает интерфейс без перезагрузки; Playwright-скриншоты в `docs/tasks/sso-audit-backlog/screenshots/`.
+- #57: актуализированы head миграций и исторические разделы README/operations/02/data-model/releases/migration; добавлен docs-check против `database_policy.SCHEMA_REVISION`.
+
 ### Изменено
 
 - Общий с MP deploy driver из `.github`: неизменяемый digest build проверяется перед verify/upload, ограничения архива и SSH едины, report требует успешного public-check и точного SHA backend/frontend. Inbox/scp, CI/manual gates, preflight/no-op и ctl сохранены; [ADR-0037](docs/adr/0037-shared-deployment-driver.md). Реализация: [implementation b46532a](https://github.com/alxprgstech/sso/commit/b46532a81319daf890f3ec4195fe3ddf00349b06); production не запускался.

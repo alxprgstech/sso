@@ -20,6 +20,7 @@ from app.api.deps import (
 from app.api.profile import build_user_profile
 from app.config import Settings, get_settings
 from app.core.exceptions import AuthenticationException
+from app.core.identity import canonical_email
 from app.core.rate_limit import get_client_ip
 from app.database import get_db
 from app.models.mfa import WebAuthnCredential
@@ -430,8 +431,8 @@ async def _request_user_email(
         session = await get_current_session(context.request, context.db, context.settings)
         await verify_csrf(context.request, session, context.settings)
 
-    target_email = (email or user.email).strip().lower()
-    if target_email != user.email:
+    target_email = canonical_email(email or user.email)
+    if target_email != canonical_email(user.email):
         from app.services.reauthentication_service import consume
 
         session = await get_current_session(context.request, context.db, context.settings)
@@ -449,14 +450,18 @@ async def _request_user_email(
 async def _request_unverified_email(context: EmailRequestContext, email: str) -> None:
     from sqlalchemy import func, select
 
-    clean_email = email.strip().lower()
-    stmt = select(User).where(func.lower(User.email) == clean_email)
-    target_user = (await context.db.execute(stmt)).scalar_one_or_none()
+    clean_email = canonical_email(email)
+    # Legacy case-variant duplicates must yield the same neutral response, not
+    # MultipleResultsFound / 500. Never choose one of several matching accounts.
+    result = await context.db.execute(
+        select(User).where(func.lower(User.email) == clean_email).limit(2)
+    )
+    target_users = list(result.scalars().all())
 
-    if target_user and not target_user.email_verified:
+    if len(target_users) == 1 and not target_users[0].email_verified:
         await EmailVerificationService.send_verification(
             context.db,
-            target_user,
+            target_users[0],
             clean_email,
             context.settings,
             request_details(context.request, context.settings),

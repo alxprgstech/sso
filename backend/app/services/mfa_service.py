@@ -18,6 +18,7 @@ from webauthn.helpers.structs import (
 
 from app.config import Settings, get_settings
 from app.core.credential_ids import canonical_credential_id
+from app.core.identity import canonical_email
 from app.core.exceptions import (
     AuthenticationException,
 )
@@ -431,6 +432,7 @@ class EmailVerificationService:
     ) -> str:
         """Send a six-digit code and an independent one-use link for an existing user."""
         active_settings = settings or get_settings()
+        email = canonical_email(email)
         user = await lock_user(db, user.id)
         if not user.is_active:
             raise AuthenticationException("Аккаунт недоступен")
@@ -517,10 +519,11 @@ class EmailVerificationService:
 
     @staticmethod
     async def confirm_code(db: AsyncSession, email: str, code: str, settings: Settings) -> bool:
+        canonical = canonical_email(email)
         candidate = await db.scalar(
             select(EmailVerificationToken)
             .where(
-                EmailVerificationToken.email == email.strip().lower(),
+                EmailVerificationToken.email == canonical,
                 EmailVerificationToken.is_used.is_(False),
             )
             .order_by(EmailVerificationToken.created_at.desc())
@@ -532,7 +535,7 @@ class EmailVerificationService:
         tok = await db.scalar(
             select(EmailVerificationToken)
             .where(
-                EmailVerificationToken.email == email.strip().lower(),
+                EmailVerificationToken.email == canonical,
                 EmailVerificationToken.is_used.is_(False),
             )
             .order_by(EmailVerificationToken.created_at.desc())
@@ -558,11 +561,13 @@ class EmailVerificationService:
         if not user.is_active or tok.security_revision != revision(user):
             return False
         tok.is_used = True
-        if user.email != tok.email:
+        target_email = canonical_email(tok.email)
+        if canonical_email(user.email) != target_email:
             from app.services.notification_service import enqueue
 
             enqueue(db, user, "email_changed")
-        user.email = tok.email
+        tok.email = target_email
+        user.email = target_email
         user.email_verified = True
         try:
             await db.flush()
