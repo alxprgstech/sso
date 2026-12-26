@@ -116,6 +116,17 @@ def _redirect_with_code(row: ExternalStepUpRequest, raw_code: str, settings: Set
     return urlunsplit(parsed._replace(query=urlencode(parameters)))
 
 
+def _redirect_with_error(row: ExternalStepUpRequest, error: str, settings: Settings) -> str:
+    parsed = urlsplit(row.redirect_uri)
+    parameters = [
+        (key, value)
+        for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+        if key not in {"code", "state", "iss", "error", "error_description"}
+    ]
+    parameters.extend([("error", error), ("state", row.state), ("iss", settings.OIDC_ISSUER)])
+    return urlunsplit(parsed._replace(query=urlencode(parameters)))
+
+
 async def create_request(
     db: AsyncSession,
     client: OIDCClient,
@@ -629,7 +640,7 @@ async def deny(
     session: Session,
     raw_request: str,
     settings: Settings,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     current, row, _ = await _bound_request(db, user, session, raw_request, settings)
     if row.status != "pending":
         raise StepUpError("step_up_not_pending", "Запрос уже завершён", 409)
@@ -642,7 +653,10 @@ async def deny(
         commit=False,
     )
     await db.commit()
-    return {"status": "denied"}
+    return {
+        "status": "denied",
+        "redirect_to": _redirect_with_error(row, "access_denied", settings),
+    }
 
 
 async def redeem(

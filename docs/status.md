@@ -2,6 +2,8 @@
 
 ## Точка продолжения
 
+- ISSUE-30-STEPUP-ADMIN-01 — in_progress (реализация и локальные проверки завершены, остался push/Draft PR): ветка `new/issue-30-step-up-redirects` от `origin/main` `ad327df`: admin API/UI управления Redirect URIs существующего SSO-клиента, возврат отмены hosted step-up в зарегистрированный callback с `error`/`state` без `code`, минимизация description, ADR-0039, тесты и docs. Targeted pytest 36 PASS; полный pytest на Windows остановлен отсутствием `psql` после 69 PASS (environment-only); frontend lint/typecheck/typecheck:tests/unit 20/components 79/build PASS; Ruff/format/mypy/bump/build_lock PASS. Production-клиенты, настройки, merge/deploy не затрагивались; [acceptance](acceptance.md), [worklog](worklog.md).
+
 - CI-RECOVERY-01 — done локально: устранены CVE (`joserfc==1.8.0`, `pyasn1==0.6.5`, `react-router 7.18.7`, `cross-spawn 7.1.2`, Alpine `python:3.13.18-alpine3.24` / `nginx:1.30.8-alpine`), исправлен `ruff format` в отдельном commit, выровнен конечный `\n` в `logo-adaptive.svg` и `source-manifest.json`, актуализирован `.secrets.baseline`; детали проверок и ограничение Docker Desktop `containerd-snapshotter` для `check_ec2_runtime.py` — в [плане](plan.md) и [журнале](worklog.md). Ветка `new/fix-ci-deps-format-svg` готова к Draft PR без merge/deploy; следующий шаг — GitHub Actions CI и независимое review для verified transport `ctl #10`.
 
 - CD-ALX3-PULL-01 — in_progress. Ветка `new/alx3-pull-transport` сохраняет проверку и сборку SSO transport и добавляет режим публикации для ALX-3. Локально прошли 39 тестов CD и 14 подслучаев. Установка свежего пакета на ALX-3 и откат ожидают проверки.

@@ -401,6 +401,86 @@ class AdminService:
         return loaded_client, raw_secret
 
     @staticmethod
+    async def update_client_redirect_uris(
+        db: AsyncSession,
+        client_id: str,
+        redirect_uris: list[str],
+        *,
+        confirm_removed_redirect_uris: list[str] | None = None,
+        admin_user_id: uuid.UUID | None = None,
+    ) -> OIDCClient:
+        """Replace a client's exact redirect URI allowlist with audit evidence.
+
+        Existing URIs may only be removed when the caller explicitly confirms
+        the exact set being removed. Every URI is validated with the same exact
+        transport rules as client registration and no wildcard is allowed.
+        """
+        cfg = get_settings()
+        local = cfg.REDIRECT_TRANSPORT_PROFILE == "local" and cfg.ENVIRONMENT != "production"
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for uri in redirect_uris:
+            if not isinstance(uri, str) or not uri or len(uri) > 512 or uri != uri.strip():
+                raise AuthorizationException("Недопустимый redirect URI")
+            try:
+                validate_redirect(uri, local=local)
+            except ValueError:
+                raise AuthorizationException("Недопустимый redirect URI") from None
+            if uri in seen:
+                raise AuthorizationException("Redirect URI не должен повторяться")
+            seen.add(uri)
+            cleaned.append(uri)
+        if not cleaned:
+            raise AuthorizationException("Нужен хотя бы один redirect URI")
+
+        client = await db.scalar(
+            select(OIDCClient)
+            .options(selectinload(OIDCClient.redirect_uris))
+            .where(OIDCClient.client_id == client_id)
+            .with_for_update()
+        )
+        if client is None:
+            raise AuthorizationException("Клиент не найден")
+
+        existing = {entry.uri for entry in client.redirect_uris}
+        removed = sorted(existing - seen)
+        added = [uri for uri in cleaned if uri not in existing]
+        if removed:
+            confirmed = set(confirm_removed_redirect_uris or [])
+            if confirmed != set(removed):
+                raise AuthorizationException(
+                    "Подтвердите удаление существующих redirect URI точным списком"
+                )
+            await db.execute(
+                delete(OIDCRedirectUri).where(
+                    OIDCRedirectUri.client_id == client.id,
+                    OIDCRedirectUri.uri.in_(removed),
+                )
+            )
+        for uri in added:
+            db.add(OIDCRedirectUri(client_id=client.id, uri=uri))
+        await db.flush()
+        await AuditService.log_event(
+            db,
+            event_type="oidc_client_redirects_updated",
+            user_id=admin_user_id,
+            details={
+                "client_id": client_id,
+                "added_count": len(added),
+                "removed_count": len(removed),
+            },
+        )
+        loaded = await db.scalar(
+            select(OIDCClient)
+            .options(selectinload(OIDCClient.redirect_uris))
+            .where(OIDCClient.id == client.id)
+            .execution_options(populate_existing=True)
+        )
+        if loaded is None:
+            raise AuthorizationException("Клиент не найден")
+        return loaded
+
+    @staticmethod
     async def rotate_client_secret(
         db: AsyncSession,
         client_id: str,

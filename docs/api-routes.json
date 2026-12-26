@@ -296,6 +296,10 @@
     [
       "POST",
       "/oauth/userinfo"
+    ],
+    [
+      "PUT",
+      "/api/v1/admin/clients/{client_id}/redirect-uris"
     ]
   ]
 }

@@ -69,6 +69,11 @@ export function useAdminController(section: string | undefined) {
   const [newStepUpActions, setNewStepUpActions] = useState("");
   const [newStepUpTtl, setNewStepUpTtl] = useState(120);
 
+  // Редактирование Redirect URIs существующего клиента
+  const [editingClient, setEditingClient] = useState<AdminClient | null>(null);
+  const [editRedirectUris, setEditRedirectUris] = useState("");
+  const [confirmRemoveRedirects, setConfirmRemoveRedirects] = useState(false);
+
   // Модальное окно разового показа секрета (USR-09)
   const [secretModal, setSecretModal] = useState<{
     clientId: string;
@@ -196,6 +201,9 @@ export function useAdminController(section: string | undefined) {
     setNewPassword("");
     setShowCreateUserModal(false);
     setShowCreateClientModal(false);
+    setEditingClient(null);
+    setEditRedirectUris("");
+    setConfirmRemoveRedirects(false);
     setSelectedAudit(null);
   }, [activeTab]);
 
@@ -350,6 +358,58 @@ export function useAdminController(section: string | undefined) {
     }
   };
 
+  const openRedirectModal = (client: AdminClient) => {
+    setPageError("");
+    setEditingClient(client);
+    setEditRedirectUris(client.redirect_uris.join("\n"));
+    setConfirmRemoveRedirects(false);
+  };
+
+  const closeRedirectModal = () => {
+    if (mutationBusy) return;
+    setEditingClient(null);
+    setEditRedirectUris("");
+    setConfirmRemoveRedirects(false);
+    setPageError("");
+  };
+
+  const handleUpdateRedirectUris = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mutationBusy || !editingClient) return;
+    setPageError("");
+    const uris = editRedirectUris
+      .split("\n")
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (uris.length === 0) {
+      setPageError("Укажите хотя бы один Redirect URI");
+      return;
+    }
+    const removed = editingClient.redirect_uris.filter(
+      (uri) => !uris.includes(uri),
+    );
+    if (removed.length > 0 && !confirmRemoveRedirects) {
+      setPageError("Подтвердите удаление существующих Redirect URIs");
+      return;
+    }
+    setMutationBusy(true);
+    try {
+      await api.updateClientRedirectUris(editingClient.client_id, {
+        redirect_uris: uris,
+        confirm_removed_redirect_uris: removed,
+      });
+      notify("Redirect URIs обновлены");
+      setEditingClient(null);
+      setEditRedirectUris("");
+      setConfirmRemoveRedirects(false);
+      await loadClients();
+    } catch (err: unknown) {
+      setPageError(errorMessage(err, "Ошибка обновления Redirect URIs"));
+    } finally {
+      setMutationBusy(false);
+    }
+  };
+
   // Обработчик переключения режима регистрации (REG-02). Freshness is proven
   // once through the action-bound password+MFA dialog after the 401; the form
   // does not ask for the same password a second time.
@@ -442,6 +502,14 @@ export function useAdminController(section: string | undefined) {
     setNewStepUpActions,
     newStepUpTtl,
     setNewStepUpTtl,
+    editingClient,
+    editRedirectUris,
+    setEditRedirectUris,
+    confirmRemoveRedirects,
+    setConfirmRemoveRedirects,
+    openRedirectModal,
+    closeRedirectModal,
+    handleUpdateRedirectUris,
     secretModal,
     setSecretModal,
     auditEvents,

@@ -99,6 +99,23 @@ class AdminClientCreateRequest(BaseModel):
         return value
 
 
+class AdminClientRedirectUrisUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    redirect_uris: list[str] = Field(..., min_length=1, max_length=20)
+    confirm_removed_redirect_uris: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("redirect_uris", "confirm_removed_redirect_uris")
+    @classmethod
+    def redirect_uri_policy(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("Redirect URI не должны повторяться")
+        for uri in value:
+            if not uri or len(uri) > 512 or uri != uri.strip():
+                raise ValueError("Недопустимый redirect URI")
+        return value
+
+
 class AdminClientStepUpUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
