@@ -12,9 +12,9 @@ production path, GitHub credentials and application state are never touched.
 from __future__ import annotations
 
 import hashlib
-import re
 import importlib.util
 import os
+import re
 import stat
 import subprocess
 import sys
