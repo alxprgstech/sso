@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from alxprgs_sso import SSOClient, SSOError
-from contract_process import error_code, isolated_client
+from contract_process import ClientIdentity, LocalTransport, error_code, isolated_client
 
 
 async def _observe(client: SSOClient, case: dict, audience: str) -> str:
@@ -41,7 +41,9 @@ async def run(path: Path, transport: str) -> dict[str, str]:
     if bundle["version"] != "1":
         raise ValueError("Unsupported vector version")
     outcomes: dict[str, str] = {}
-    async with isolated_client(transport, bundle["issuer"], bundle["audience"]) as client:
+    async with isolated_client(
+        LocalTransport(transport), ClientIdentity(bundle["issuer"], bundle["audience"])
+    ) as client:
         await client.discovery()
         for case in bundle["cases"]:
             if case["name"] in outcomes:

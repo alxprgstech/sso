@@ -8,7 +8,7 @@ import sys
 from typing import Any
 
 from alxprgs_sso import ProtocolError, SSOClient, SSOError, StepUpRequest
-from contract_process import error_code, isolated_client
+from contract_process import ClientIdentity, LocalTransport, error_code, isolated_client
 
 
 async def _authorize(client: SSOClient, request: dict[str, Any]) -> dict[str, Any]:
@@ -106,11 +106,8 @@ _OPERATIONS = {
 
 async def run(request: dict[str, Any]) -> dict[str, Any]:
     async with isolated_client(
-        request["transport"],
-        request["issuer"],
-        request["audience"],
-        request.get("secret"),
-        request.get("frontend_url"),
+        LocalTransport(request["transport"], request.get("frontend_url")),
+        ClientIdentity(request["issuer"], request["audience"], request.get("secret")),
     ) as client:
         name = request["op"]
         operation = _OPERATIONS.get(name) if isinstance(name, str) else None

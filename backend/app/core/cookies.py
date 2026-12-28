@@ -1,5 +1,6 @@
 """Shared auth-cookie naming and attribute policy for HTTPS and dev profiles."""
 
+from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
 from fastapi import Request, Response
@@ -32,45 +33,58 @@ class _CookieAttributes(TypedDict):
     path: str
 
 
-def _cookie_attributes(request: Request, settings: Settings) -> _CookieAttributes:
-    return {
-        "httponly": True,
-        "secure": cookie_requires_secure(request, settings),
-        "samesite": "lax",
-        "path": "/",
-    }
+@dataclass(frozen=True)
+class AuthCookiePolicy:
+    """Names and transport attributes are derived only from a request profile."""
+
+    request: Request = field(repr=False)
+    settings: Settings = field(repr=False)
+
+    @property
+    def session_name(self) -> str:
+        return get_cookie_name(self.settings, self.request)
+
+    @property
+    def interaction_name(self) -> str:
+        return get_oidc_interaction_cookie_name(self.settings, self.request)
+
+    def attributes(self) -> _CookieAttributes:
+        return {
+            "httponly": True,
+            "secure": cookie_requires_secure(self.request, self.settings),
+            "samesite": "lax",
+            "path": "/",
+        }
 
 
 def set_auth_cookie(
     response: Response,
-    request: Request,
-    settings: Settings,
+    policy: AuthCookiePolicy,
     value: str,
     *,
     max_age: int,
 ) -> None:
     response.set_cookie(
-        key=get_cookie_name(settings, request),
+        key=policy.session_name,
         value=value,
         max_age=max_age,
-        **_cookie_attributes(request, settings),
+        **policy.attributes(),
     )
 
 
 def set_oidc_interaction_cookie(
     response: Response,
-    request: Request,
-    settings: Settings,
+    policy: AuthCookiePolicy,
     value: str,
     *,
     max_age: int,
 ) -> None:
     """The OIDC interaction is not a session and uses its dedicated cookie."""
     response.set_cookie(
-        key=get_oidc_interaction_cookie_name(settings, request),
+        key=policy.interaction_name,
         value=value,
         max_age=max_age,
-        **_cookie_attributes(request, settings),
+        **policy.attributes(),
     )
 
 
@@ -81,7 +95,8 @@ def clear_auth_cookie(
     cookie_name: str | None = None,
 ) -> None:
     """Expire an auth cookie with the same attributes used to set it."""
+    policy = AuthCookiePolicy(request, settings)
     response.delete_cookie(
-        key=cookie_name or get_cookie_name(settings, request),
-        **_cookie_attributes(request, settings),
+        key=cookie_name or policy.session_name,
+        **policy.attributes(),
     )

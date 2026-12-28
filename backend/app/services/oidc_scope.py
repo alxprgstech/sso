@@ -11,14 +11,18 @@ def _invalid_scope() -> OAuthErrorException:
     return OAuthErrorException("invalid_scope", "Недопустимый scope для клиента", 400)
 
 
+def _scope_token(word: str) -> str:
+    if not _SCOPE_TOKEN.fullmatch(word):
+        raise _invalid_scope()
+    return word
+
+
 def _parse_scope(raw: str) -> dict[str, None]:
     # Refuse oversized input before allocating tokens or validating them.
     if len(raw) > 255:
         raise _invalid_scope()
-    words = dict.fromkeys(word for word in raw.split(" ") if word)
+    words = dict.fromkeys(_scope_token(word) for word in raw.split(" ") if word)
     if not words:
-        raise _invalid_scope()
-    if any(not _SCOPE_TOKEN.fullmatch(word) for word in words):
         raise _invalid_scope()
     return words
 

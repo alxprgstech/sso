@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass
 
 import pytest
 from app.config import get_settings
@@ -70,16 +71,29 @@ async def test_session_revoke_audit_records_only_actual_deletions_pg(pg_session,
     foreign_id = foreign_session.id
 
     await verify_missing_and_foreign_session(
-        pg_session, pg_client, headers, user_id, foreign_id, current_session_id
+        pg_session,
+        pg_client,
+        headers,
+        SessionAuditIdentity(user_id, foreign_id, current_session_id),
     )
     await verify_single_revocation(pg_session, pg_client, headers, user_id)
     await verify_bulk_revocation(pg_session, pg_client, headers, user_id, current_session_id)
     await verify_logout_revocation(pg_session, pg_client, headers)
 
 
-async def verify_missing_and_foreign_session(
-    pg_session, pg_client, headers, user_id, foreign_id, current_session_id
-):
+@dataclass(frozen=True)
+class SessionAuditIdentity:
+    user_id: uuid.UUID
+    foreign_id: uuid.UUID
+    current_session_id: uuid.UUID
+
+
+async def verify_missing_and_foreign_session(pg_session, pg_client, headers, identity):
+    user_id, foreign_id, current_session_id = (
+        identity.user_id,
+        identity.foreign_id,
+        identity.current_session_id,
+    )
     missing_id = uuid.uuid4()
     missing = await authorized_request(
         pg_client,

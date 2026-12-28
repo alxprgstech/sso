@@ -25,6 +25,67 @@ fn valid_kid(k: &str) -> bool {
         && k.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
 }
+// A JWKS is a public verification-key set. Reject metadata that could make
+// the key's algorithm or purpose ambiguous, including private RSA fields.
+fn validate_jwk_metadata(j: &Value) -> Result<(), SsoError> {
+    let fail = SsoError::JwksUnavailable;
+    if j["kty"] != "RSA" || j["alg"] != "RS256" || j["use"] != "sig" {
+        return Err(fail);
+    }
+    if ["d", "p", "q", "dp", "dq", "qi", "oth"]
+        .iter()
+        .any(|f| j.get(f).is_some())
+    {
+        return Err(fail);
+    }
+    if let Some(ops) = j.get("key_ops") {
+        let ops = ops.as_array().ok_or(fail)?;
+        if ops.len() != 1 || ops[0] != "verify" {
+            return Err(fail);
+        }
+    }
+    Ok(())
+}
+
+fn validate_rsa_modulus(n: &str) -> Result<(), SsoError> {
+    let fail = SsoError::JwksUnavailable;
+    let modulus = B64.decode(n).map_err(|_| fail)?;
+    if !(256..=1024).contains(&modulus.len()) {
+        return Err(fail);
+    }
+    // A genuine 2048-bit minimum, not merely a 256-byte padded encoding.
+    if modulus[0] == 0 || modulus.len() * 8 - (modulus[0].leading_zeros() as usize) < 2048 {
+        return Err(fail);
+    }
+    Ok(())
+}
+
+fn validate_rsa_exponent(e: &str) -> Result<(), SsoError> {
+    let fail = SsoError::JwksUnavailable;
+    let exponent = B64.decode(e).map_err(|_| fail)?;
+    if exponent.is_empty() || exponent.len() > 4 {
+        return Err(fail);
+    }
+    // Canonical positive, odd exponent strictly greater than one.
+    if exponent[0] == 0 || exponent.last().is_none_or(|b| b % 2 == 0) || exponent.as_slice() == [1]
+    {
+        return Err(fail);
+    }
+    Ok(())
+}
+
+fn public_rsa_key(j: &Value) -> Result<(&str, Arc<DecodingKey>), SsoError> {
+    let fail = SsoError::JwksUnavailable;
+    let kid = j["kid"].as_str().filter(|s| valid_kid(s)).ok_or(fail)?;
+    validate_jwk_metadata(j)?;
+    let n = j["n"].as_str().ok_or(fail)?;
+    let e = j["e"].as_str().ok_or(fail)?;
+    validate_rsa_modulus(n)?;
+    validate_rsa_exponent(e)?;
+    let key = DecodingKey::from_rsa_components(n, e).map_err(|_| fail)?;
+    Ok((kid, Arc::new(key)))
+}
+
 pub(crate) fn keys(data: &[u8]) -> Result<Keys, SsoError> {
     let fail = SsoError::JwksUnavailable;
     let v: Value = serde_json::from_slice(data).map_err(|_| fail)?;
@@ -33,44 +94,9 @@ pub(crate) fn keys(data: &[u8]) -> Result<Keys, SsoError> {
         return Err(fail);
     }
     let mut keys = BTreeMap::new();
-    for j in jwks {
-        let k = j["kid"].as_str().filter(|s| valid_kid(s)).ok_or(fail)?;
-        if j["kty"] != "RSA"
-            || j["alg"] != "RS256"
-            || j["use"] != "sig"
-            || ["d", "p", "q", "dp", "dq", "qi", "oth"]
-                .iter()
-                .any(|f| j.get(f).is_some())
-        {
-            return Err(fail);
-        }
-        if let Some(ops) = j.get("key_ops")
-            && ops
-                .as_array()
-                .is_none_or(|a| a.len() != 1 || a[0] != "verify")
-        {
-            return Err(fail);
-        }
-        let n = j["n"].as_str().ok_or(fail)?;
-        let e = j["e"].as_str().ok_or(fail)?;
-        let modulus = B64.decode(n).map_err(|_| fail)?;
-        if !(256..=1024).contains(&modulus.len())
-            || modulus[0] == 0
-            || modulus.len() * 8 - (modulus[0].leading_zeros() as usize) < 2048
-        {
-            return Err(fail);
-        }
-        let exponent = B64.decode(e).map_err(|_| fail)?;
-        if exponent.is_empty()
-            || exponent.len() > 4
-            || exponent[0] == 0
-            || exponent.last().is_none_or(|b| b % 2 == 0)
-            || exponent.as_slice() == [1]
-        {
-            return Err(fail);
-        }
-        let key = DecodingKey::from_rsa_components(n, e).map_err(|_| fail)?;
-        if keys.insert(k.to_owned(), Arc::new(key)).is_some() {
+    for jwk in jwks {
+        let (kid, key) = public_rsa_key(jwk)?;
+        if keys.insert(kid.to_owned(), key).is_some() {
             return Err(fail);
         }
     }
@@ -355,6 +381,52 @@ pub(crate) fn valid_digest(s: &str) -> bool {
 mod claims_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn public_jwks_rejects_noncanonical_modulus_exponent_and_key_purpose() {
+        let n = B64.encode([0x80; 256]);
+        let good = json!({"kid":"valid","kty":"RSA","alg":"RS256","use":"sig","n":n,"e":"AQAB"});
+        assert!(public_rsa_key(&good).is_ok());
+        for v in [
+            vec![0x80; 255],
+            vec![0x7f; 256],
+            vec![0; 257],
+            vec![0x80; 1025],
+        ] {
+            assert_eq!(
+                validate_rsa_modulus(&B64.encode(v)),
+                Err(SsoError::JwksUnavailable)
+            );
+        }
+        for v in [vec![], vec![0, 3], vec![1], vec![2], vec![1, 0, 0, 0, 1]] {
+            assert_eq!(
+                validate_rsa_exponent(&B64.encode(v)),
+                Err(SsoError::JwksUnavailable)
+            );
+        }
+        for (field, value) in [
+            ("key_ops", json!(null)),
+            ("key_ops", json!(["verify", "sign"])),
+            ("d", json!(null)),
+            ("use", json!("enc")),
+            ("alg", json!("HS256")),
+        ] {
+            let mut bad = good.clone();
+            bad[field] = value;
+            assert!(matches!(
+                public_rsa_key(&bad),
+                Err(SsoError::JwksUnavailable)
+            ));
+        }
+        let mut permitted = good.clone();
+        permitted["key_ops"] = json!(["verify"]);
+        assert!(public_rsa_key(&permitted).is_ok());
+        let duplicate = json!({"keys":[good.clone(), good]});
+        assert!(matches!(
+            keys(duplicate.to_string().as_bytes()),
+            Err(SsoError::JwksUnavailable)
+        ));
+    }
 
     #[test]
     fn audience_boundaries_and_authorized_party_are_unchanged() {

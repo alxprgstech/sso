@@ -389,3 +389,41 @@ it("does not prompt through a handler detached during digest calculation",async(
   await rejected;
   expect(handler).not.toHaveBeenCalled();
 });
+
+it("keeps the original endpoint, method and body on mutation retry while taking the new CSRF generation", async () => {
+  api.setCsrfToken("synthetic-original-csrf");
+  vi.stubGlobal("crypto", webcrypto);
+  const authorization = vi.fn(async () => proof("synthetic-write-proof"));
+  api.setReauthenticationHandler(authorization);
+  const calls: {
+    endpoint: string; method?: string; body: RequestInit["body"];
+    csrf: string | null; grant: string | null; contentType: string | null; credentials?: RequestCredentials;
+  }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (endpoint: string, options: RequestInit) => {
+    const headers = new Headers(options.headers);
+    calls.push({
+      endpoint, method: options.method, body: options.body, csrf: headers.get("X-CSRF-Token"),
+      grant: headers.get("X-Reauthentication"), contentType: headers.get("Content-Type"),
+      credentials: options.credentials,
+    });
+    if (calls.length === 1) {
+      return new Response(JSON.stringify({ error: "reauthentication_required" }), {
+        status: 401, headers: { "X-CSRF-Token": "synthetic-rotated-csrf" },
+      });
+    }
+    return new Response(JSON.stringify({ status: "ok", message: "done", requires_login: false }));
+  }));
+  await expect(api.changePassword("synthetic-old", "synthetic-new")).resolves.toMatchObject({ status: "ok" });
+  const original = {
+    endpoint: "/api/v1/auth/change-password", method: "POST",
+    body: JSON.stringify({ current_password: "synthetic-old", new_password: "synthetic-new" }),
+    csrf: "synthetic-original-csrf", grant: null, contentType: "application/json", credentials: "include",
+  };
+  expect(calls).toEqual([
+    original,
+    { ...original, csrf: "synthetic-rotated-csrf", grant: "synthetic-write-proof" },
+  ]);
+  const expectedDigest = Buffer.from(await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(original.body))).toString("hex");
+  expect(authorization).toHaveBeenCalledExactlyOnceWith("POST /api/v1/auth/change-password", expectedDigest);
+  expect(window.sessionStorage.getItem(SESSIONS_READ_GRANT_KEY)).toBeNull();
+});

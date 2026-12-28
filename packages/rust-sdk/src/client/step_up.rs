@@ -192,6 +192,82 @@ impl StepUpRequest {
         self.url.expose().rsplit('/').next().unwrap_or("")
     }
 }
+fn stored_step_up_record(
+    record: &SecretString,
+    issuer: &str,
+    client_id: &str,
+    expected_subject: &str,
+) -> R<Value> {
+    let fail = SsoError::StepUpBinding;
+    if record.expose().len() > 8192 {
+        return Err(fail);
+    }
+    let v: Value = serde_json::from_str(record.expose()).map_err(|_| fail)?;
+    if v["v"] != 1
+        || v["issuer"] != issuer
+        || v["client_id"] != client_id
+        || v["subject"] != expected_subject
+    {
+        return Err(fail);
+    }
+    Ok(v)
+}
+
+fn stored_step_up_field<'a>(v: &'a Value, key: &str) -> R<&'a str> {
+    v[key]
+        .as_str()
+        .filter(|x| !x.is_empty())
+        .ok_or(SsoError::StepUpBinding)
+}
+
+fn stored_step_up_expiry(v: &Value) -> R<u64> {
+    let expires_at = v["exp"].as_u64().ok_or(SsoError::StepUpBinding)?;
+    if expires_at <= verify::now()? {
+        return Err(SsoError::StepUpExpired);
+    }
+    Ok(expires_at)
+}
+
+fn valid_stored_step_up_path(path: &str) -> bool {
+    path.strip_prefix("/step-up/").is_some_and(|s| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    })
+}
+
+// A restored record has different trust provenance from the provider create
+// response, but its redirect to the hosted UI still must bind to our origin.
+fn stored_step_up_url(v: &Value, frontend: &Url) -> R<Url> {
+    let fail = SsoError::StepUpBinding;
+    let url = parse(stored_step_up_field(v, "url")?).map_err(|_| fail)?;
+    if url.origin() != frontend.origin()
+        || !valid_stored_step_up_path(url.path())
+        || url.query().is_some()
+    {
+        return Err(fail);
+    }
+    Ok(url)
+}
+
+fn stored_step_up_binding(
+    v: &Value,
+    expected_subject: &str,
+    nonce: SecretString,
+) -> R<StepUpBinding> {
+    let binding = StepUpBinding {
+        subject: expected_subject.into(),
+        action: stored_step_up_field(v, "action")?.into(),
+        payload_hash: stored_step_up_field(v, "payload_hash")?.into(),
+        assurance: stored_step_up_field(v, "assurance")?.into(),
+        nonce,
+    };
+    if !verify::valid_action(&binding.action) || !verify::valid_digest(&binding.payload_hash) {
+        return Err(SsoError::StepUpBinding);
+    }
+    Ok(binding)
+}
+
 impl SsoClient {
     /// Restore a protected RP-owned record, never browser-supplied JSON. Binding to the
     /// logged-in RP subject is mandatory. Consume the RP record once before redemption.
@@ -200,50 +276,21 @@ impl SsoClient {
         record: &SecretString,
         expected_subject: &str,
     ) -> R<StepUpRequest> {
-        let fail = SsoError::StepUpBinding;
-        if record.expose().len() > 8192 {
-            return Err(fail);
-        }
-        let v: Value = serde_json::from_str(record.expose()).map_err(|_| fail)?;
-        let get = |k: &str| v[k].as_str().filter(|x| !x.is_empty()).ok_or(fail);
-        if v["v"] != 1
-            || v["issuer"] != self.cfg().issuer
-            || v["client_id"] != self.cfg().client_id
-            || v["subject"] != expected_subject
-        {
-            return Err(fail);
-        }
-        let expires_at = v["exp"].as_u64().ok_or(fail)?;
-        if expires_at <= verify::now()? {
-            return Err(SsoError::StepUpExpired);
-        }
-        let url = parse(get("url")?).map_err(|_| fail)?;
-        if url.origin() != self.cfg().frontend.origin()
-            || !url.path().strip_prefix("/step-up/").is_some_and(|s| {
-                !s.is_empty()
-                    && s.bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-            })
-            || url.query().is_some()
-        {
-            return Err(fail);
-        }
-        let f = self.restore_authorization(
-            get("redirect")?,
-            get("state")?.to_owned().into(),
-            get("nonce")?.to_owned().into(),
-            get("verifier")?.to_owned().into(),
+        let v = stored_step_up_record(
+            record,
+            &self.cfg().issuer,
+            &self.cfg().client_id,
+            expected_subject,
         )?;
-        let binding = StepUpBinding {
-            subject: expected_subject.into(),
-            action: get("action")?.into(),
-            payload_hash: get("payload_hash")?.into(),
-            assurance: get("assurance")?.into(),
-            nonce: f.nonce,
-        };
-        if !verify::valid_action(&binding.action) || !verify::valid_digest(&binding.payload_hash) {
-            return Err(fail);
-        }
+        let expires_at = stored_step_up_expiry(&v)?;
+        let url = stored_step_up_url(&v, &self.cfg().frontend)?;
+        let f = self.restore_authorization(
+            stored_step_up_field(&v, "redirect")?,
+            stored_step_up_field(&v, "state")?.to_owned().into(),
+            stored_step_up_field(&v, "nonce")?.to_owned().into(),
+            stored_step_up_field(&v, "verifier")?.to_owned().into(),
+        )?;
+        let binding = stored_step_up_binding(&v, expected_subject, f.nonce)?;
         Ok(StepUpRequest {
             url: url.as_str().to_owned().into(),
             state: f.state,
@@ -260,6 +307,34 @@ impl SsoClient {
 #[cfg(test)]
 mod challenge_tests {
     use super::*;
+
+    #[test]
+    fn protected_restore_rejects_wrong_context_before_expiry_or_locator() {
+        let frontend = Url::parse("https://issuer.example.test/").unwrap();
+        let data = json!({"v":1,"issuer":"issuer","client_id":"rp","subject":"subject","exp":0,
+            "url":"https://issuer.example.test/step-up/token"});
+        let record: SecretString = data.to_string().into();
+        assert_eq!(
+            stored_step_up_record(&record, "issuer", "rp", "wrong"),
+            Err(SsoError::StepUpBinding)
+        );
+        let v = stored_step_up_record(&record, "issuer", "rp", "subject").unwrap();
+        assert_eq!(stored_step_up_expiry(&v), Err(SsoError::StepUpExpired));
+        assert!(stored_step_up_url(&v, &frontend).is_ok());
+        for url in [
+            "https://issuer.example.test/step-up/",
+            "https://issuer.example.test/step-up/a/b",
+            "https://other.example.test/step-up/token",
+            "https://issuer.example.test/step-up/token?q=1",
+        ] {
+            let mut bad = data.clone();
+            bad["url"] = json!(url);
+            assert_eq!(
+                stored_step_up_url(&bad, &frontend),
+                Err(SsoError::StepUpBinding)
+            );
+        }
+    }
 
     #[test]
     fn response_locator_rejects_invalid_syntax_and_wrong_binding_separately() {

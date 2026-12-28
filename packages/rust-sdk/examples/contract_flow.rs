@@ -11,8 +11,7 @@ fn secret(v: &Value, k: &str) -> Result<SecretString, SsoError> {
 fn set(t: TokenSet) -> Value {
     json!({"access_token":t.access_token.expose(),"id_token":t.id_token.as_ref().map(SecretString::expose),"refresh_token":t.refresh_token.as_ref().map(SecretString::expose),"token_type":t.token_type,"expires_in":t.expires_in})
 }
-async fn run(data: &Value) -> Result<Value, SsoError> {
-    let aud = field(data, "audience")?;
+fn configured_client(data: &Value, aud: &str) -> Result<SsoClient, SsoError> {
     let mut cfg = SsoConfig::local(field(data, "issuer")?, field(data, "transport")?, aud)?;
     if let Some(s) = data["secret"].as_str() {
         cfg = cfg.confidential(s.to_owned().into())?;
@@ -23,41 +22,78 @@ async fn run(data: &Value) -> Result<Value, SsoError> {
     {
         cfg = cfg.with_frontend(origin)?;
     }
-    let c = SsoClient::new(cfg)?;
-    let out = match field(data, "op")? {
-        "authorize" => {
-            let f = c
-                .start_authorization_with_options(
-                    field(data, "redirect_uri")?,
-                    &Scope::parse(data["scope"].as_str().unwrap_or("openid profile email"))?,
-                    data["prompt"].as_str(),
-                    data["max_age"].as_u64(),
-                )
-                .await?;
-            json!({"url":f.url.expose(),"state":f.state.expose(),"nonce":f.nonce.expose(),"verifier":f.server_verifier().expose()})
-        }
-        "exchange" => {
-            let f = c.restore_authorization_with_max_age(
-                field(data, "redirect_uri")?,
-                secret(data, "state")?,
-                secret(data, "nonce")?,
-                secret(data, "verifier")?,
-                data["max_age"].as_u64(),
-            )?;
-            set(c
-                .exchange_code(&secret(data, "code")?, field(data, "state")?, f)
-                .await?)
-        }
-        "refresh" => set(c.refresh(&secret(data, "refresh_token")?).await?),
+    SsoClient::new(cfg)
+}
+
+async fn authorize(c: &SsoClient, data: &Value) -> Result<Value, SsoError> {
+    let f = c
+        .start_authorization_with_options(
+            field(data, "redirect_uri")?,
+            &Scope::parse(data["scope"].as_str().unwrap_or("openid profile email"))?,
+            data["prompt"].as_str(),
+            data["max_age"].as_u64(),
+        )
+        .await?;
+    Ok(
+        json!({"url":f.url.expose(),"state":f.state.expose(),"nonce":f.nonce.expose(),"verifier":f.server_verifier().expose()}),
+    )
+}
+
+async fn exchange(c: &SsoClient, data: &Value) -> Result<Value, SsoError> {
+    let f = c.restore_authorization_with_max_age(
+        field(data, "redirect_uri")?,
+        secret(data, "state")?,
+        secret(data, "nonce")?,
+        secret(data, "verifier")?,
+        data["max_age"].as_u64(),
+    )?;
+    Ok(set(c
+        .exchange_code(&secret(data, "code")?, field(data, "state")?, f)
+        .await?))
+}
+
+async fn step_create(c: &SsoClient, data: &Value) -> Result<Value, SsoError> {
+    let req = c
+        .create_step_up(StepUpAction {
+            subject: field(data, "subject")?,
+            action: field(data, "action")?,
+            payload_hash: field(data, "payload_hash")?,
+            assurance: field(data, "assurance")?,
+            description: field(data, "description")?,
+            redirect_uri: field(data, "redirect_uri")?,
+            ttl_seconds: u16::try_from(data["ttl_seconds"].as_u64().unwrap_or(120))
+                .map_err(|_| SsoError::Configuration)?,
+        })
+        .await?;
+    Ok(
+        json!({"request_token":req.request_token(),"state":req.state.expose(),"request":req.to_server_record().expose()}),
+    )
+}
+
+async fn step_redeem(c: &SsoClient, data: &Value) -> Result<Value, SsoError> {
+    let f = c.restore_step_up(&secret(data, "request")?, field(data, "subject")?)?;
+    let proof = c
+        .redeem_step_up(&secret(data, "code")?, field(data, "state")?, f)
+        .await?;
+    Ok(json!({"sub":proof.identity.sub,"action":proof.action}))
+}
+
+async fn run(data: &Value) -> Result<Value, SsoError> {
+    let aud = field(data, "audience")?;
+    let c = configured_client(data, aud)?;
+    match field(data, "op")? {
+        "authorize" => authorize(&c, data).await,
+        "exchange" => exchange(&c, data).await,
+        "refresh" => Ok(set(c.refresh(&secret(data, "refresh_token")?).await?)),
         "revoke" => {
             c.revoke(&secret(data, "token")?).await?;
-            json!({})
+            Ok(json!({}))
         }
         "userinfo" => {
             let v = c
                 .userinfo(&secret(data, "access_token")?, &Audience::exact(aud)?)
                 .await?;
-            json!({"sub":v.sub})
+            Ok(json!({"sub":v.sub}))
         }
         "logout" => {
             let url = c
@@ -66,33 +102,12 @@ async fn run(data: &Value) -> Result<Value, SsoError> {
                     data["post_logout_redirect_uri"].as_str(),
                 )
                 .await?;
-            json!({"url":url.expose()})
+            Ok(json!({"url":url.expose()}))
         }
-        "step_create" => {
-            let req = c
-                .create_step_up(StepUpAction {
-                    subject: field(data, "subject")?,
-                    action: field(data, "action")?,
-                    payload_hash: field(data, "payload_hash")?,
-                    assurance: field(data, "assurance")?,
-                    description: field(data, "description")?,
-                    redirect_uri: field(data, "redirect_uri")?,
-                    ttl_seconds: u16::try_from(data["ttl_seconds"].as_u64().unwrap_or(120))
-                        .map_err(|_| SsoError::Configuration)?,
-                })
-                .await?;
-            json!({"request_token":req.request_token(),"state":req.state.expose(),"request":req.to_server_record().expose()})
-        }
-        "step_redeem" => {
-            let f = c.restore_step_up(&secret(data, "request")?, field(data, "subject")?)?;
-            let proof = c
-                .redeem_step_up(&secret(data, "code")?, field(data, "state")?, f)
-                .await?;
-            json!({"sub":proof.identity.sub,"action":proof.action})
-        }
-        _ => return Err(SsoError::Configuration),
-    };
-    Ok(out)
+        "step_create" => step_create(&c, data).await,
+        "step_redeem" => step_redeem(&c, data).await,
+        _ => Err(SsoError::Configuration),
+    }
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() {

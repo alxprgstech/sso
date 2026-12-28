@@ -6,7 +6,12 @@ import pathlib
 import sys
 
 from app.config import Settings
-from app.core.cookies import clear_auth_cookie, set_auth_cookie, set_oidc_interaction_cookie
+from app.core.cookies import (
+    AuthCookiePolicy,
+    clear_auth_cookie,
+    set_auth_cookie,
+    set_oidc_interaction_cookie,
+)
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -54,10 +59,10 @@ secure_request = request("https")
 dev_request = request("http")
 
 
-def set_header(req, settings, value, *, interaction=False, max_age=3600):
+def set_header(policy, value, *, interaction=False, max_age=3600):
     response = Response()
     setter = set_oidc_interaction_cookie if interaction else set_auth_cookie
-    setter(response, req, settings, value, max_age=max_age)
+    setter(response, policy, value, max_age=max_age)
     return response.headers["set-cookie"]
 
 
@@ -70,11 +75,12 @@ def clear_header(req, settings, name=None):
 manifest = {
     "cert": str(out_dir / "cert.pem"),
     "key": str(out_dir / "key.pem"),
-    "secureSetSession": set_header(secure_request, secure_settings, "secure-session"),
+    "secureSetSession": set_header(
+        AuthCookiePolicy(secure_request, secure_settings), "secure-session"
+    ),
     "secureClearSession": clear_header(secure_request, secure_settings),
     "secureSetInteraction": set_header(
-        secure_request,
-        secure_settings,
+        AuthCookiePolicy(secure_request, secure_settings),
         "secure-interaction",
         interaction=True,
         max_age=300,
@@ -82,7 +88,7 @@ manifest = {
     "secureClearInteraction": clear_header(
         secure_request, secure_settings, name="__Host-oidc_interaction"
     ),
-    "devSetSession": set_header(dev_request, dev, "dev-session"),
+    "devSetSession": set_header(AuthCookiePolicy(dev_request, dev), "dev-session"),
     "devClearSession": clear_header(dev_request, dev),
 }
 print(json.dumps(manifest))

@@ -80,18 +80,27 @@ def test_content_parity_conditional_and_anonymous_head(path):
 )
 def test_negotiation(accept, query, expected):
     result = web.get("/privacy" + query, headers={"Accept": accept})
-    if expected == "html":
-        assert result.status_code == 200 and result.headers["x-accel-redirect"] == "/index.html"
-    elif expected == "md":
-        assert result.status_code == 200 and result.headers["content-type"].startswith(
-            "text/markdown;"
-        )
+    assertion = {"html": _assert_html, "md": _assert_markdown}.get(expected)
+    if assertion is None:
+        _assert_refusal(result, accept, query, expected)
     else:
-        assert result.status_code == int(expected)
-        assert result.headers["cache-control"] == "no-store" and result.headers["vary"] == "Accept"
-        assert "secret-marker" not in result.text and "etag" not in result.headers
-        head = web.head("/privacy" + query, headers={"Accept": accept})
-        assert head.content == b"" and head.headers == result.headers
+        assertion(result)
+
+
+def _assert_html(result):
+    assert result.status_code == 200 and result.headers["x-accel-redirect"] == "/index.html"
+
+
+def _assert_markdown(result):
+    assert result.status_code == 200 and result.headers["content-type"].startswith("text/markdown;")
+
+
+def _assert_refusal(result, accept, query, expected):
+    assert result.status_code == int(expected)
+    assert result.headers["cache-control"] == "no-store" and result.headers["vary"] == "Accept"
+    assert "secret-marker" not in result.text and "etag" not in result.headers
+    head = web.head("/privacy" + query, headers={"Accept": accept})
+    assert head.content == b"" and head.headers == result.headers
 
 
 def test_scope_and_plain_text():

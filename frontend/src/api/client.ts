@@ -102,9 +102,11 @@ function readStoredGrant(): StoredSessionGrant | null {
 }
 
 interface PreparedRequest {
-  headers: Headers;
-  method: string;
-  sessionRead: boolean;
+  readonly endpoint: string;
+  readonly options: RequestInit;
+  readonly headers: Headers;
+  readonly method: string;
+  readonly sessionRead: boolean;
 }
 
 function jsonRequestHeaders(options: RequestInit): Headers {
@@ -300,7 +302,7 @@ class ApiClient {
     return this.request("/api/v1/auth/account-deletion", { method: action === "request" ? "POST" : "DELETE", body: JSON.stringify({ authorization }) });
   }
 
-  private prepareRequest(endpoint: string, options: RequestInit) {
+  private prepareRequest(endpoint: string, options: RequestInit): PreparedRequest {
     const headers = jsonRequestHeaders(options);
     const method = options.method?.toUpperCase() || "GET";
     const sessionRead = method === "GET" && endpoint === "/api/v1/auth/sessions";
@@ -311,7 +313,7 @@ class ApiClient {
     if (["POST", "PUT", "DELETE", "PATCH"].includes(method) && this.csrfToken) {
       headers.set("X-CSRF-Token", this.csrfToken);
     }
-    return { headers, method, sessionRead };
+    return { endpoint, options, headers, method, sessionRead };
   }
 
   private acceptResponseSession(generation: number, endpoint: string, response: Response): number {
@@ -338,9 +340,9 @@ class ApiClient {
   }
 
   private async reauthenticateRequest<T>(
-    endpoint: string, options: RequestInit, context: PreparedRequest,
-    generation: number, failure: ApiErrorInit,
+    context: PreparedRequest, generation: number, failure: ApiErrorInit,
   ): Promise<T> {
+    const { endpoint, options } = context;
     const digest = await requestDigest(typeof options.body === "string" ? options.body : "");
     this.assertSameSession(generation, endpoint);
     // Use the currently registered UI, never a handler detached while the
@@ -382,8 +384,8 @@ class ApiClient {
   private async request<T>(endpoint: string, options: RequestInit = {}, allowReauthentication = true): Promise<T> {
     const generation = this.sessionGeneration;
     const context = this.prepareRequest(endpoint, options);
-    const response = await fetch(endpoint, {
-      ...options,
+    const response = await fetch(context.endpoint, {
+      ...context.options,
       headers: context.headers,
       credentials: "include",
     });
@@ -391,7 +393,7 @@ class ApiClient {
     if (response.ok) return this.readPayload<T>(endpoint, response, responseGeneration);
     const failure = await parseApiError(endpoint, response);
     if (failure.code === "reauthentication_required" && allowReauthentication && this.reauthenticationHandler) {
-      return this.reauthenticateRequest<T>(endpoint, options, context, responseGeneration, failure);
+      return this.reauthenticateRequest<T>(context, responseGeneration, failure);
     }
     throw new ApiError(failure);
   }

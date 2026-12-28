@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from alxprgs_sso import (
@@ -25,23 +26,33 @@ from alxprgs_sso import (
 )
 
 
-def isolated_client(
-    transport: str,
-    issuer: str,
-    audience: str,
-    secret: str | None = None,
-    frontend_url: str | None = None,
-) -> SSOClient:
-    host = urlsplit(transport).hostname or ""
-    if host != "localhost" and not ipaddress.ip_address(host).is_loopback:
-        raise ValueError("The compatibility harness requires loopback")
+@dataclass(frozen=True, slots=True)
+class ClientIdentity:
+    issuer: str
+    audience: str
+    secret: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class LocalTransport:
+    server_url: str
+    frontend_url: str | None = None
+
+    def require_loopback(self) -> None:
+        host = urlsplit(self.server_url).hostname or ""
+        if host != "localhost" and not ipaddress.ip_address(host).is_loopback:
+            raise ValueError("The compatibility harness requires loopback")
+
+
+def isolated_client(transport: LocalTransport, identity: ClientIdentity) -> SSOClient:
+    transport.require_loopback()
     return SSOClient(
-        transport,
-        audience,
-        secret,
-        expected_issuer=issuer,
+        transport.server_url,
+        identity.audience,
+        identity.secret,
+        expected_issuer=identity.issuer,
         transport_profile="local",
-        step_up_frontend_url=frontend_url,
+        step_up_frontend_url=transport.frontend_url,
     )
 
 

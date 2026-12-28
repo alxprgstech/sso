@@ -18,7 +18,7 @@ from app.api.deps import (
 )
 from app.api.profile import build_user_profile
 from app.config import Settings, get_settings
-from app.core.cookies import clear_auth_cookie, set_auth_cookie
+from app.core.cookies import AuthCookiePolicy, clear_auth_cookie, set_auth_cookie
 from app.core.exceptions import (
     AuthenticationException,
     AuthorizationException,
@@ -295,8 +295,7 @@ async def login(
 
     set_auth_cookie(
         response,
-        request,
-        settings,
+        AuthCookiePolicy(request, settings),
         raw_token,
         max_age=settings.SESSION_ABSOLUTE_TIMEOUT_SECONDS,
     )

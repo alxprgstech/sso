@@ -131,6 +131,56 @@ async def _reset_password(
     return True
 
 
+def _validated_new_identity(username: str, email: str) -> tuple[str, str]:
+    try:
+        clean_username = validate_username(username)
+        clean_email = validate_email(email)
+    except ValueError as error:
+        raise AuthorizationException(str(error)) from None
+    return clean_username, clean_email
+
+
+async def _require_available_identity(
+    db: AsyncSession,
+    clean_username: str,
+    clean_email: str,
+) -> None:
+    # Username stays case-sensitive for login, but claims remain unambiguous;
+    # email is the single canonical lowercase identity.
+    # Username and email can independently match two different existing
+    # accounts. This is an existence check, not a uniqueness assumption
+    # over their disjunction.
+    stmt = (
+        select(User.id)
+        .where(
+            (func.lower(User.username) == clean_username.lower())
+            | (func.lower(User.email) == clean_email)
+        )
+        .limit(1)
+    )
+    if await db.scalar(stmt) is not None:
+        raise AuthorizationException("Пользователь с таким именем или email уже существует")
+
+
+async def _create_temporary_password(db: AsyncSession, user: User, password: str) -> None:
+    pwd_hash = await async_hash_password(password)
+    pwd_cred = PasswordCredential(
+        user_id=user.id,
+        password_hash=pwd_hash,
+        algorithm="argon2id",
+        requires_change=True,
+        temporary_expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+    )
+    db.add(pwd_cred)
+
+
+def _initial_roles(roles: list[str] | None, is_superuser: bool) -> list[str]:
+    role_names = roles or [ROLE_USER]
+    if is_superuser and ROLE_ADMIN not in role_names:
+        role_names.append(ROLE_ADMIN)
+    return role_names
+
+
 class AdminUserService:
     @staticmethod
     async def system_counts(db: AsyncSession) -> tuple[int, int]:
@@ -212,26 +262,8 @@ class AdminUserService:
         is_superuser: bool = False,
         admin_user_id: uuid.UUID | None = None,
     ) -> User:
-        try:
-            clean_username = validate_username(username)
-            clean_email = validate_email(email)
-        except ValueError as error:
-            raise AuthorizationException(str(error)) from None
-        # Username stays case-sensitive for login, but claims remain unambiguous;
-        # email is the single canonical lowercase identity.
-        # Username and email can independently match two different existing
-        # accounts. This is an existence check, not a uniqueness assumption
-        # over their disjunction.
-        stmt = (
-            select(User.id)
-            .where(
-                (func.lower(User.username) == clean_username.lower())
-                | (func.lower(User.email) == clean_email)
-            )
-            .limit(1)
-        )
-        if await db.scalar(stmt) is not None:
-            raise AuthorizationException("Пользователь с таким именем или email уже существует")
+        clean_username, clean_email = _validated_new_identity(username, email)
+        await _require_available_identity(db, clean_username, clean_email)
 
         user = User(
             id=uuid.uuid4(),
@@ -244,23 +276,8 @@ class AdminUserService:
         db.add(user)
         await db.flush()
 
-        # Создание пароля (Argon2id)
-        pwd_hash = await async_hash_password(password)
-        pwd_cred = PasswordCredential(
-            user_id=user.id,
-            password_hash=pwd_hash,
-            algorithm="argon2id",
-            requires_change=True,
-            temporary_expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
-        )
-        db.add(pwd_cred)
-
-        # Назначение ролей
-        role_names = roles or [ROLE_USER]
-        if is_superuser and ROLE_ADMIN not in role_names:
-            role_names.append(ROLE_ADMIN)
-
-        await _assign_roles(db, user, role_names)
+        await _create_temporary_password(db, user, password)
+        await _assign_roles(db, user, _initial_roles(roles, is_superuser))
 
         # Аудит создания
         await AuditService.log_event(

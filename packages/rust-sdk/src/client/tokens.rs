@@ -1,31 +1,57 @@
 //! Key cache and signed token entry points.
 use super::*;
+impl Cache {
+    fn key_within(
+        &self,
+        kid: &str,
+        age: Option<Duration>,
+        limit: Duration,
+    ) -> Option<Arc<DecodingKey>> {
+        if age.is_some_and(|age| age < limit) {
+            return self.keys.get(kid).cloned();
+        }
+        None
+    }
+
+    fn refresh_throttled(&self) -> bool {
+        self.last_try
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+    }
+
+    // Only a transport failure can permit an old, previously authenticated
+    // key. A successful response without this kid means an invalid token.
+    fn throttled_key(
+        &self,
+        kid: &str,
+        age: Option<Duration>,
+        stale_limit: Duration,
+    ) -> R<Arc<DecodingKey>> {
+        if self.failed == Some(SsoError::Network)
+            && let Some(key) = self.key_within(kid, age, stale_limit)
+        {
+            return Ok(key);
+        }
+        Err(if self.failed.is_some() {
+            SsoError::JwksUnavailable
+        } else {
+            SsoError::InvalidToken
+        })
+    }
+}
+
 impl SsoClient {
     async fn cached(&self, kid: &str) -> Option<R<Arc<DecodingKey>>> {
         let c = self.0.cache.read().await;
         let age = c.updated.map(|t| t.elapsed());
-        if age.is_some_and(|age| age < self.cfg().ttl)
-            && let Some(k) = c.keys.get(kid)
-        {
-            return Some(Ok(k.clone()));
+        if let Some(key) = c.key_within(kid, age, self.cfg().ttl) {
+            return Some(Ok(key));
         }
-        if c.last_try
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
-        {
-            if c.failed == Some(SsoError::Network)
-                && age.is_some_and(|age| age < self.cfg().ttl + self.cfg().stale)
-                && let Some(k) = c.keys.get(kid)
-            {
-                return Some(Ok(k.clone()));
-            }
-            return Some(Err(if c.failed.is_some() {
-                SsoError::JwksUnavailable
-            } else {
-                SsoError::InvalidToken
-            }));
+        if c.refresh_throttled() {
+            return Some(c.throttled_key(kid, age, self.cfg().ttl + self.cfg().stale));
         }
         None
     }
+
     pub(super) async fn key(&self, kid: &str) -> R<Arc<DecodingKey>> {
         if let Some(key) = self.cached(kid).await {
             return key;

@@ -89,18 +89,24 @@ def _error(status: int, head: bool) -> Response:
     )
 
 
-def _representation(modes: list[str], accept: str) -> tuple[bool, int | None]:
-    if len(modes) > 1 or (modes and modes[0] not in {"0", "1", "off", "on", "false", "true"}):
-        return False, 400
-    html, md, html_forbidden, md_forbidden = _qualities(accept)
-    if modes:
-        markdown = modes[0] in {"1", "on", "true"}
-        if (markdown and md_forbidden) or (not markdown and html_forbidden):
-            return False, 406
-        return markdown, None
+def _preferred_representation(accept: str) -> tuple[bool, int | None]:
+    html, md, _, _ = _qualities(accept)
     if not (html or md):
         return False, 406
     return md > html, None
+
+
+def _explicit_representation(modes: list[str], accept: str) -> tuple[bool, int | None]:
+    if len(modes) != 1 or modes[0] not in {"0", "1", "off", "on", "false", "true"}:
+        return False, 400
+    markdown = modes[0] in {"1", "on", "true"}
+    _, _, html_forbidden, md_forbidden = _qualities(accept)
+    forbidden = md_forbidden if markdown else html_forbidden
+    return (False, 406) if forbidden else (markdown, None)
+
+
+def _representation(modes: list[str], accept: str) -> tuple[bool, int | None]:
+    return _explicit_representation(modes, accept) if modes else _preferred_representation(accept)
 
 
 def _markdown_response(request: Request, head: bool) -> Response:

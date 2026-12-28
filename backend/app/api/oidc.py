@@ -13,6 +13,7 @@ from app.api.deps import get_current_session, limit_security_endpoint
 from app.config import Settings, get_settings
 from app.core.client_auth import extract_client_credentials
 from app.core.cookies import (
+    AuthCookiePolicy,
     clear_auth_cookie,
     get_oidc_interaction_cookie_name,
     set_oidc_interaction_cookie,
@@ -191,8 +192,7 @@ async def authorize(
         )
         set_oidc_interaction_cookie(
             result,
-            request,
-            settings,
+            AuthCookiePolicy(request, settings),
             interaction,
             max_age=300,
         )

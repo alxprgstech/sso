@@ -29,41 +29,66 @@ def _git(root: Path, *args: str) -> bytes:
     )
 
 
-def _literal_edge(blob: bytes):
-    """Only direct top-level literal declarations; never import a migration."""
-    keys = {"revision", "down_revision", "depends_on", "branch_labels"}
-    tree = ast.parse(blob)
+_METADATA_KEYS = frozenset({"revision", "down_revision", "depends_on", "branch_labels"})
+
+
+def _direct_assignment_target(stmt):
+    if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+        return stmt.targets[0]
+    if isinstance(stmt, ast.AnnAssign):
+        return stmt.target
+    return None
+
+
+def _literal_declarations(tree):
     declarations = {}
     seen = set()
     for stmt in tree.body:
-        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
-            tgt = stmt.targets[0]
-        elif isinstance(stmt, ast.AnnAssign):
-            tgt = stmt.target
-        else:
+        target = _direct_assignment_target(stmt)
+        if not isinstance(target, ast.Name) or target.id not in _METADATA_KEYS:
             continue
-        if isinstance(tgt, ast.Name) and tgt.id in keys:
-            if tgt.id in declarations or stmt.value is None:
-                raise ValueError("ambiguous migration metadata")
-            declarations[tgt.id] = ast.literal_eval(stmt.value)
-            seen.add(id(tgt))
+        if target.id in declarations or stmt.value is None:
+            raise ValueError("ambiguous migration metadata")
+        declarations[target.id] = ast.literal_eval(stmt.value)
+        seen.add(id(target))
+    return declarations, seen
+
+
+def _metadata_write(node):
+    return (
+        isinstance(node, ast.Name)
+        and isinstance(node.ctx, (ast.Store, ast.Del))
+        and node.id in _METADATA_KEYS
+    )
+
+
+def _reject_dynamic_metadata(tree, seen):
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Name)
-            and isinstance(node.ctx, (ast.Store, ast.Del))
-            and node.id in keys
-            and id(node) not in seen
-        ):
+        if _metadata_write(node) and id(node) not in seen:
             raise ValueError("dynamic migration metadata")
+
+
+def _valid_revision(value):
+    return isinstance(value, str) and REV.fullmatch(value) is not None
+
+
+def _revision_pair(declarations):
     rev, parent = declarations["revision"], declarations["down_revision"]
-    if (
-        not isinstance(rev, str)
-        or not REV.fullmatch(rev)
-        or (parent is not None and (not isinstance(parent, str) or not REV.fullmatch(parent)))
-        or any(declarations.get(k) not in (None, (), []) for k in ("depends_on", "branch_labels"))
-    ):
+    if not _valid_revision(rev):
+        raise ValueError("unqualified revision graph")
+    if parent is not None and not _valid_revision(parent):
+        raise ValueError("unqualified revision graph")
+    if any(declarations.get(k) not in (None, (), []) for k in ("depends_on", "branch_labels")):
         raise ValueError("unqualified revision graph")
     return rev, parent
+
+
+def _literal_edge(blob: bytes):
+    """Only direct top-level literal declarations; never import a migration."""
+    tree = ast.parse(blob)
+    declarations, seen = _literal_declarations(tree)
+    _reject_dynamic_metadata(tree, seen)
+    return _revision_pair(declarations)
 
 
 def _source_inventory(root: Path, commit: str, prefix: str, ini_path: str):

@@ -16,26 +16,117 @@ from app.models.oidc import OIDCClient, OIDCRedirectUri
 from app.services.audit_service import AuditService
 
 
-def _validated_redirect_uris(redirect_uris: list[str]) -> tuple[list[str], set[str]]:
+def _local_redirects_allowed() -> bool:
     cfg = get_settings()
-    local = cfg.REDIRECT_TRANSPORT_PROFILE == "local" and cfg.ENVIRONMENT != "production"
+    return cfg.REDIRECT_TRANSPORT_PROFILE == "local" and cfg.ENVIRONMENT != "production"
+
+
+def _validate_redirect_target(uri: str, *, local: bool) -> None:
+    try:
+        validate_redirect(uri, local=local)
+    except ValueError:
+        raise AuthorizationException("Недопустимый redirect URI") from None
+
+
+def _validate_exact_redirect(uri: str, *, local: bool) -> None:
+    if not isinstance(uri, str):
+        raise AuthorizationException("Недопустимый redirect URI")
+    if not uri or len(uri) > 512:
+        raise AuthorizationException("Недопустимый redirect URI")
+    if uri != uri.strip():
+        raise AuthorizationException("Недопустимый redirect URI")
+    _validate_redirect_target(uri, local=local)
+
+
+def _validated_redirect_uris(redirect_uris: list[str]) -> tuple[list[str], set[str]]:
+    local = _local_redirects_allowed()
     cleaned: list[str] = []
     seen: set[str] = set()
     for uri in redirect_uris:
-        if not isinstance(uri, str) or not uri or len(uri) > 512 or uri != uri.strip():
-            raise AuthorizationException("Недопустимый redirect URI")
-        try:
-            validate_redirect(uri, local=local)
-        except ValueError:
-            raise AuthorizationException("Недопустимый redirect URI") from None
+        _validate_exact_redirect(uri, local=local)
         if uri in seen:
             raise AuthorizationException("Redirect URI не должен повторяться")
         seen.add(uri)
         cleaned.append(uri)
     if not cleaned:
         raise AuthorizationException("Нужен хотя бы один redirect URI")
-
     return cleaned, seen
+
+
+def _validate_registration_redirects(redirect_uris: list[str]) -> None:
+    """Preserve registration's existing transport rules before secret issuance."""
+    local = _local_redirects_allowed()
+    for uri in redirect_uris:
+        _validate_redirect_target(uri, local=local)
+
+
+def _require_confidential_step_up(client_type: str, enabled: bool) -> None:
+    if enabled and client_type != "confidential":
+        raise AuthorizationException(
+            "Внешнее подтверждение действий доступно только confidential-клиентам"
+        )
+
+
+def _require_step_up_fields(enabled: bool, levels: list[str], actions: list[str]) -> None:
+    if not enabled:
+        return
+    if not levels or not actions:
+        raise AuthorizationException("Для включения step-up укажите разрешённые уровни и действия")
+
+
+def _normalize_step_up_values(levels: list[str], actions: list[str]) -> tuple[str, str]:
+    from app.services.step_up_policy import normalize_client_actions, normalize_client_levels
+
+    try:
+        levels_value = normalize_client_levels(levels) if levels else ""
+        actions_value = normalize_client_actions(actions) if actions else ""
+    except ValueError as error:
+        raise AuthorizationException(str(error)) from None
+    return levels_value, actions_value
+
+
+def _require_step_up_ttl(seconds: int) -> None:
+    if not 30 <= seconds <= 300:
+        raise AuthorizationException("Недопустимый срок action step-up")
+
+
+async def _issue_client_secret() -> tuple[str, str]:
+    raw_secret = f"sec_{generate_random_token(32)}"
+    return raw_secret, await async_hash_password(raw_secret)
+
+
+async def _registration_credentials(client_type: str) -> tuple[str | None, str | None]:
+    if client_type != "confidential":
+        return None, None
+    return await _issue_client_secret()
+
+
+def _add_registration_redirects(
+    db: AsyncSession, client: OIDCClient, redirect_uris: list[str]
+) -> None:
+    for uri in set(redirect_uris):
+        if uri.strip():
+            db.add(OIDCRedirectUri(client_id=client.id, uri=uri.strip()))
+
+
+async def _remove_confirmed_redirects(
+    db: AsyncSession,
+    client: OIDCClient,
+    removed: list[str],
+    confirm_removed_redirect_uris: list[str] | None,
+) -> None:
+    if not removed:
+        return
+    if set(confirm_removed_redirect_uris or []) != set(removed):
+        raise AuthorizationException(
+            "Подтвердите удаление существующих redirect URI точным списком"
+        )
+    await db.execute(
+        delete(OIDCRedirectUri).where(
+            OIDCRedirectUri.client_id == client.id,
+            OIDCRedirectUri.uri.in_(removed),
+        )
+    )
 
 
 class AdminClientService:
@@ -73,46 +164,16 @@ class AdminClientService:
         Секрет генерируется и возвращается ТОЛЬКО ОДИН РАЗ (USR-09).
         Внешнее step-up право по умолчанию выключено и включается отдельной политикой.
         """
-        from app.services.step_up_policy import (
-            normalize_client_actions,
-            normalize_client_levels,
-        )
-
-        if step_up_enabled and client_type != "confidential":
-            raise AuthorizationException(
-                "Внешнее подтверждение действий доступно только confidential-клиентам"
-            )
+        _require_confidential_step_up(client_type, step_up_enabled)
         levels = list(step_up_assurance_levels or [])
         actions = list(step_up_actions or [])
-        if step_up_enabled and (not levels or not actions):
-            raise AuthorizationException(
-                "Для включения step-up укажите разрешённые уровни и действия"
-            )
-        try:
-            levels_value = normalize_client_levels(levels) if levels else ""
-            actions_value = normalize_client_actions(actions) if actions else ""
-        except ValueError as error:
-            raise AuthorizationException(str(error)) from None
-        if not 30 <= step_up_max_ttl_seconds <= 300:
-            raise AuthorizationException("Недопустимый срок action step-up")
+        _require_step_up_fields(step_up_enabled, levels, actions)
+        levels_value, actions_value = _normalize_step_up_values(levels, actions)
+        _require_step_up_ttl(step_up_max_ttl_seconds)
 
         client_id = f"client_{generate_random_token(16)}"
-        cfg = get_settings()
-        for uri in redirect_uris:
-            try:
-                validate_redirect(
-                    uri,
-                    local=cfg.REDIRECT_TRANSPORT_PROFILE == "local"
-                    and cfg.ENVIRONMENT != "production",
-                )
-            except ValueError:
-                raise AuthorizationException("Недопустимый redirect URI") from None
-        raw_secret: str | None = None
-        secret_hash: str | None = None
-
-        if client_type == "confidential":
-            raw_secret = f"sec_{generate_random_token(32)}"
-            secret_hash = await async_hash_password(raw_secret)
+        _validate_registration_redirects(redirect_uris)
+        raw_secret, secret_hash = await _registration_credentials(client_type)
 
         client = OIDCClient(
             id=uuid.uuid4(),
@@ -130,10 +191,7 @@ class AdminClientService:
         db.add(client)
         await db.flush()
 
-        for uri in set(redirect_uris):
-            if uri.strip():
-                redirect = OIDCRedirectUri(client_id=client.id, uri=uri.strip())
-                db.add(redirect)
+        _add_registration_redirects(db, client, redirect_uris)
 
         await AuditService.log_event(
             db,
@@ -181,18 +239,7 @@ class AdminClientService:
         existing = {entry.uri for entry in client.redirect_uris}
         removed = sorted(existing - seen)
         added = [uri for uri in cleaned if uri not in existing]
-        if removed:
-            confirmed = set(confirm_removed_redirect_uris or [])
-            if confirmed != set(removed):
-                raise AuthorizationException(
-                    "Подтвердите удаление существующих redirect URI точным списком"
-                )
-            await db.execute(
-                delete(OIDCRedirectUri).where(
-                    OIDCRedirectUri.client_id == client.id,
-                    OIDCRedirectUri.uri.in_(removed),
-                )
-            )
+        await _remove_confirmed_redirects(db, client, removed, confirm_removed_redirect_uris)
         for uri in added:
             db.add(OIDCRedirectUri(client_id=client.id, uri=uri))
         await db.flush()
@@ -231,8 +278,7 @@ class AdminClientService:
         if not client:
             raise AuthorizationException("Клиент не найден")
 
-        raw_secret = f"sec_{generate_random_token(32)}"
-        client.client_secret_hash = await async_hash_password(raw_secret)
+        raw_secret, client.client_secret_hash = await _issue_client_secret()
 
         await AuditService.log_event(
             db,
@@ -253,11 +299,6 @@ class AdminClientService:
         max_ttl_seconds: int,
         admin_user_id: uuid.UUID | None = None,
     ) -> OIDCClient:
-        from app.services.step_up_policy import (
-            normalize_client_actions,
-            normalize_client_levels,
-        )
-
         client = await db.scalar(
             select(OIDCClient)
             .options(selectinload(OIDCClient.redirect_uris))
@@ -266,21 +307,10 @@ class AdminClientService:
         )
         if client is None:
             raise AuthorizationException("Клиент не найден")
-        if enabled and client.client_type != "confidential":
-            raise AuthorizationException(
-                "Внешнее подтверждение действий доступно только confidential-клиентам"
-            )
-        if enabled and (not assurance_levels or not actions):
-            raise AuthorizationException(
-                "Для включения step-up укажите разрешённые уровни и действия"
-            )
-        if not 30 <= max_ttl_seconds <= 300:
-            raise AuthorizationException("Недопустимый срок action step-up")
-        try:
-            levels_value = normalize_client_levels(assurance_levels) if assurance_levels else ""
-            actions_value = normalize_client_actions(actions) if actions else ""
-        except ValueError as error:
-            raise AuthorizationException(str(error)) from None
+        _require_confidential_step_up(client.client_type, enabled)
+        _require_step_up_fields(enabled, assurance_levels, actions)
+        _require_step_up_ttl(max_ttl_seconds)
+        levels_value, actions_value = _normalize_step_up_values(assurance_levels, actions)
         client.step_up_enabled = enabled
         client.step_up_assurance_levels = levels_value
         client.step_up_actions = actions_value

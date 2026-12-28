@@ -873,6 +873,66 @@ async def test_client_policy_is_opt_in_and_confidential_only(pg_session):
 
 
 @pytest.mark.asyncio
+async def test_client_policy_preserves_validation_order_and_atomic_refusals(pg_session):
+    from app.core.exceptions import AuthorizationException
+    from app.models.audit import AuditEvent
+    from app.services.admin_service import AdminService
+    from sqlalchemy import func
+
+    client, secret = await AdminService.create_client(
+        pg_session,
+        client_name="Policy Ordering RP",
+        client_type="confidential",
+        redirect_uris=[REDIRECT_URI],
+        step_up_enabled=True,
+        step_up_assurance_levels=["reauth_basic"],
+        step_up_actions=[ACTION],
+    )
+    assert secret and client.client_secret_hash != secret
+    client_count = await pg_session.scalar(select(func.count()).select_from(OIDCClient))
+    audit_count = await pg_session.scalar(select(func.count()).select_from(AuditEvent))
+    baseline = (
+        client.client_secret_hash,
+        client.step_up_enabled,
+        client.step_up_assurance_levels,
+        client.step_up_actions,
+        client.step_up_max_ttl_seconds,
+    )
+    with pytest.raises(AuthorizationException) as creation:
+        await AdminService.create_client(
+            pg_session,
+            client_name="Invalid Creation",
+            client_type="confidential",
+            redirect_uris=[REDIRECT_URI],
+            step_up_enabled=True,
+            step_up_assurance_levels=["invalid"],
+            step_up_actions=[ACTION],
+            step_up_max_ttl_seconds=1,
+        )
+    assert creation.value.detail["detail"] == "Недопустимый уровень подтверждения"
+    with pytest.raises(AuthorizationException) as modification:
+        await AdminService.update_client_step_up(
+            pg_session,
+            client.client_id,
+            enabled=True,
+            assurance_levels=["invalid"],
+            actions=[ACTION],
+            max_ttl_seconds=1,
+        )
+    assert modification.value.detail["detail"] == "Недопустимый срок action step-up"
+    await pg_session.refresh(client)
+    assert (
+        client.client_secret_hash,
+        client.step_up_enabled,
+        client.step_up_assurance_levels,
+        client.step_up_actions,
+        client.step_up_max_ttl_seconds,
+    ) == baseline
+    assert await pg_session.scalar(select(func.count()).select_from(OIDCClient)) == client_count
+    assert await pg_session.scalar(select(func.count()).select_from(AuditEvent)) == audit_count
+
+
+@pytest.mark.asyncio
 async def test_feature_flag_disabled_has_no_endpoint(pg_session, pg_client):
     user, _, _ = await login_user(
         pg_client, pg_session, username="step_up_disabled", email="disabled@example.test"

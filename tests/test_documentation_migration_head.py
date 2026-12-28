@@ -48,13 +48,14 @@ def markdown_sections(text: str) -> Iterator[Section]:
             continue
         level = len(heading.group(1))
         title = heading.group(2).strip()
-        while stack and stack[-1].level >= level:
-            finished = stack.pop()
-            finished.historical = finished.historical or _marked_historical(finished.lines)
-            yield finished
+        yield from _completed_sections(stack, level)
         inherited = any(section.historical for section in stack)
         stack.append(Section(level, title, inherited or bool(HISTORICAL_WORDS.search(title))))
-    while stack:
+    yield from _completed_sections(stack, 0)
+
+
+def _completed_sections(stack: list[Section], level: int) -> Iterator[Section]:
+    while stack and stack[-1].level >= level:
         finished = stack.pop()
         finished.historical = finished.historical or _marked_historical(finished.lines)
         yield finished

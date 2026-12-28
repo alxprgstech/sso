@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from scripts.migration_evidence import CONFIG, evidence
+from scripts.migration_evidence import CONFIG, _literal_edge, evidence
 
 
 @pytest.mark.parametrize("app", ["mp", "sso"])
@@ -128,3 +128,53 @@ def test_publisher_retains_refusal_reason_for_unqualified_graphs(tmp_path, app, 
     report = evidence(tmp_path, app, sha, "second", "sha256:" + "7" * 64, digest.hexdigest())
     assert report["state"] == "not-qualified" and report["reason"] == reason
     assert "graph" not in report and "execution_profile" not in report
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b"revision='first'\ndown_revision=None\n", ("first", None)),
+        (
+            b"revision: str='second'\ndown_revision: str='first'\nbranch_labels=()\n",
+            ("second", "first"),
+        ),
+        (
+            b"revision='first'\ndown_revision=None\ndepends_on=[]\nbranch_labels=None\n",
+            ("first", None),
+        ),
+    ],
+)
+def test_literal_metadata_still_accepts_plain_and_annotated_declarations(body, expected):
+    assert _literal_edge(body) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (
+            b"revision='first'\ndown_revision=None\nrevision='second'\n",
+            "ambiguous migration metadata",
+        ),
+        (b"revision: str\ndown_revision=None\n", "ambiguous migration metadata"),
+        (
+            b"revision='first'\ndown_revision=None\nif True: revision='second'\n",
+            "dynamic migration metadata",
+        ),
+        (
+            b"revision='first'\ndown_revision=None\ndel down_revision\n",
+            "dynamic migration metadata",
+        ),
+        (b"revision=alias='first'\ndown_revision=None\n", "dynamic migration metadata"),
+        (b"revision='first'\ndown_revision=('a','b')\n", "unqualified revision graph"),
+        (
+            b"revision='first'\ndown_revision=None\nbranch_labels=('branch',)\n",
+            "unqualified revision graph",
+        ),
+        (b"revision='bad/rev'\ndown_revision=None\n", "unqualified revision graph"),
+    ],
+)
+def test_literal_metadata_still_refuses_ambiguous_dynamic_or_unqualified_declarations(
+    body, message
+):
+    with pytest.raises(ValueError, match=message):
+        _literal_edge(body)

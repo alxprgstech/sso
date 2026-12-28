@@ -44,21 +44,7 @@ def run_upgrade(sync_session, module):
         module.op = original_op
 
 
-@pytest.mark.parametrize(
-    ("legacy", "expected"),
-    [
-        ("\tCase@Example.Test\u00a0", "case@example.test"),
-        ("\u0130@Example.Test", "i\u0307@example.test"),
-        ("\u039f\u03a3@Example.Test", "\u03bf\u03c2@example.test"),
-    ],
-)
-async def test_canonical_email_migration_refuses_collisions_then_normalizes(
-    pg_session, legacy, expected
-):
-    assert canonical_email(legacy) == validate_email(legacy) == expected
-    module = load_migration()
-    module._BATCH = 1  # force keyset pagination across collision candidates
-    await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
+async def _seed_legacy_pair(pg_session, legacy, expected):
     first = User(
         username="migration_case_one",
         email=legacy,
@@ -82,6 +68,10 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(
     pg_session.add(verification)
     await pg_session.flush()
 
+    return second, verification
+
+
+async def _reject_user_collision(pg_session, module, second, legacy, expected):
     with pytest.raises(RuntimeError, match="collision"):
         await pg_session.run_sync(run_upgrade, module)
 
@@ -102,6 +92,9 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(
 
     await pg_session.delete(second)
     await pg_session.flush()
+
+
+async def _reject_pending_collision(pg_session, module, legacy):
     pending = [
         PendingRegistration(
             username=f"pending_{index}",
@@ -127,8 +120,9 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(
     )
     await pg_session.delete(pending[1])
     await pg_session.flush()
-    await pg_session.run_sync(run_upgrade, module)
 
+
+async def _assert_normalized(pg_session, verification, expected):
     normalized = (
         await pg_session.execute(
             text("SELECT email FROM users WHERE username = 'migration_case_one'")
@@ -153,6 +147,9 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(
         == "pending@example.test"
     )
     assert await pg_session.scalar(text("SELECT to_regclass('uq_users_email_lower')")) is not None
+
+
+async def _assert_writer_fence_and_unique_index(pg_session, expected):
     locks = (
         (
             await pg_session.execute(
@@ -175,6 +172,29 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(
             {"email": expected},
         )
     await pg_session.rollback()
+
+
+@pytest.mark.parametrize(
+    ("legacy", "expected"),
+    [
+        ("\tCase@Example.Test\u00a0", "case@example.test"),
+        ("\u0130@Example.Test", "i\u0307@example.test"),
+        ("\u039f\u03a3@Example.Test", "\u03bf\u03c2@example.test"),
+    ],
+)
+async def test_canonical_email_migration_refuses_collisions_then_normalizes(
+    pg_session, legacy, expected
+):
+    assert canonical_email(legacy) == validate_email(legacy) == expected
+    module = load_migration()
+    module._BATCH = 1  # force keyset pagination across collision candidates
+    await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
+    second, verification = await _seed_legacy_pair(pg_session, legacy, expected)
+    await _reject_user_collision(pg_session, module, second, legacy, expected)
+    await _reject_pending_collision(pg_session, module, legacy)
+    await pg_session.run_sync(run_upgrade, module)
+    await _assert_normalized(pg_session, verification, expected)
+    await _assert_writer_fence_and_unique_index(pg_session, expected)
 
 
 async def test_migration_refuses_nondefault_column_collation_before_writing(pg_session):

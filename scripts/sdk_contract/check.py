@@ -19,13 +19,14 @@ from reference import verify
 def check_results(expected: dict[str, str], actual: dict[str, str], implementation: str) -> None:
     if not isinstance(actual, dict):
         raise SystemExit(f"{implementation}: adapter did not produce an object")
+    if actual == expected:
+        return
     missing, extra = expected.keys() - actual.keys(), actual.keys() - expected.keys()
     wrong = [k for k in expected.keys() & actual.keys() if actual[k] != expected[k]]
-    if missing or extra or wrong:
-        # Never log adapter-supplied values which might accidentally contain credentials.
-        raise SystemExit(
-            f"{implementation}: missing={sorted(missing)}, extra_count={len(extra)}, mismatched={sorted(wrong)}"
-        )
+    # Never log adapter-supplied values or unexpected keys, which might contain credentials.
+    raise SystemExit(
+        f"{implementation}: missing={sorted(missing)}, extra_count={len(extra)}, mismatched={sorted(wrong)}"
+    )
 
 
 def run_adapter(name: str, cmd: list[str], env: dict[str, str]) -> dict[str, str]:

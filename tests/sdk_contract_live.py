@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -55,8 +56,8 @@ def configure_loopback_provider(monkeypatch, base):
         "FEATURE_EXTERNAL_STEP_UP_ENABLED": True,
     }
     for cfg in settings:
-        for field, value in overrides.items():
-            monkeypatch.setattr(cfg, field, value)
+        for setting_name, value in overrides.items():
+            monkeypatch.setattr(cfg, setting_name, value)
 
 
 async def wait_for_provider_start(server, task):
@@ -215,7 +216,21 @@ async def authorize_exchange(browser, lang, params):
     return result
 
 
-async def step_up(browser, lang, params, subject, password, csrf, db):
+@dataclass(frozen=True)
+class StepUpSession:
+    browser: httpx.AsyncClient
+    subject: str
+    password: str = field(repr=False)
+    csrf: str = field(repr=False)
+
+
+async def step_up(session: StepUpSession, lang, params, db):
+    browser, subject, password, csrf = (
+        session.browser,
+        session.subject,
+        session.password,
+        session.csrf,
+    )
     common = dict(
         subject=subject,
         action=ACTION,
@@ -321,7 +336,9 @@ async def test_live_sdk_lifecycle(pg_session, pg_client, monkeypatch, caplog, la
         refused = await driver(language, params, "refresh", refresh_token=fresh["refresh_token"])
         require(refused.get("error") == "protocol", f"{language}: revoked refresh")
         if profile == "confidential":
-            await step_up(browser, language, params, str(user.id), password, csrf, pg_session)
+            await step_up(
+                StepUpSession(browser, str(user.id), password, csrf), language, params, pg_session
+            )
         logout = await driver(
             language,
             params,

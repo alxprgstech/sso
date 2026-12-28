@@ -96,21 +96,24 @@ impl AuthenticatedUser {
             .ok_or(Rejection(SsoError::Authorization))
     }
 }
+fn valid_bearer_value(token: &str) -> bool {
+    !token.is_empty() && token.len() <= 16384 && !token.bytes().any(|c| c.is_ascii_whitespace())
+}
+
 // Header syntax and duplicate rejection are independent of JWT validation.
 fn bearer_token(headers: &HeaderMap) -> Result<&str, Rejection> {
+    let invalid = || Rejection(SsoError::InvalidToken);
     let mut headers = headers.get_all(header::AUTHORIZATION).iter();
     let (scheme, token) = headers
         .next()
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split_once(' '))
-        .ok_or(Rejection(SsoError::InvalidToken))?;
-    if headers.next().is_some()
-        || !scheme.eq_ignore_ascii_case("Bearer")
-        || token.is_empty()
-        || token.len() > 16384
-        || token.bytes().any(|c| c.is_ascii_whitespace())
-    {
-        return Err(Rejection(SsoError::InvalidToken));
+        .ok_or_else(invalid)?;
+    if headers.next().is_some() || !scheme.eq_ignore_ascii_case("Bearer") {
+        return Err(invalid());
+    }
+    if !valid_bearer_value(token) {
+        return Err(invalid());
     }
     Ok(token)
 }

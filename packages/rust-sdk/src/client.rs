@@ -14,19 +14,24 @@ use tokio::sync::{Mutex, RwLock};
 use url::{Host, Url};
 
 type R<T> = Result<T, SsoError>;
+fn url_has_credentials(url: &Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
+}
+
+fn unsafe_url_character(c: char) -> bool {
+    c.is_control() || c.is_whitespace() || c == '\\'
+}
+
 fn parse(raw: &str) -> R<Url> {
-    if raw
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-    {
+    // Reject ambiguous source text before Url parsing can normalize it.
+    if raw.chars().any(unsafe_url_character) {
         return Err(SsoError::Configuration);
     }
     let url = Url::parse(raw).map_err(|_| SsoError::Configuration)?;
-    if url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
+    if url.host().is_none() {
+        return Err(SsoError::Configuration);
+    }
+    if url_has_credentials(&url) || url.fragment().is_some() {
         return Err(SsoError::Configuration);
     }
     Ok(url)

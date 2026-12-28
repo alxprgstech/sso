@@ -1,8 +1,11 @@
 """Auth cookie deletion attributes must match establishment on HTTPS and dev HTTP."""
 
+from dataclasses import dataclass
+
 import pytest
 from app.config import Settings
 from app.core.cookies import (
+    AuthCookiePolicy,
     clear_auth_cookie,
     get_cookie_name,
     get_oidc_interaction_cookie_name,
@@ -38,45 +41,51 @@ def _settings(environment: str) -> Settings:
     return Settings(_env_file=None, ENVIRONMENT=environment)
 
 
-@pytest.mark.parametrize(
-    ("scheme", "environment", "expected_name", "expected_secure"),
-    [
-        ("https", "development", "__Host-alx_session", True),
-        ("http", "production", "__Host-alx_session", True),
-        ("http", "development", "alx_session", False),
-    ],
-)
-@pytest.mark.parametrize("mode", ["session", "interaction"])
-def test_clear_cookie_matches_set_attributes(
-    scheme, environment, expected_name, expected_secure, mode
-):
-    settings = _settings(environment)
-    request = _request(scheme)
-    if mode == "interaction":
-        cookie_name = get_oidc_interaction_cookie_name(settings, request)
-        assert cookie_name == ("__Host-oidc_interaction" if expected_secure else "oidc_interaction")
-    else:
-        cookie_name = get_cookie_name(settings, request)
-        assert cookie_name == expected_name
+@dataclass(frozen=True)
+class CookieProfile:
+    scheme: str
+    environment: str
+    session_name: str
+    secure: bool
 
+
+@pytest.fixture(
+    params=[
+        CookieProfile("https", "development", "__Host-alx_session", True),
+        CookieProfile("http", "production", "__Host-alx_session", True),
+        CookieProfile("http", "development", "alx_session", False),
+    ]
+)
+def profile(request) -> CookieProfile:
+    return request.param
+
+
+def test_session_cookie_clear_matches_set_attributes(profile):
+    settings = _settings(profile.environment)
+    request = _request(profile.scheme)
+    cookie_name = get_cookie_name(settings, request)
+    assert cookie_name == profile.session_name
+    policy = AuthCookiePolicy(request, settings)
     set_response = Response()
-    if mode == "interaction":
-        set_oidc_interaction_cookie(
-            set_response,
-            request,
-            settings,
-            "value",
-            max_age=300,
-        )
-    else:
-        set_auth_cookie(set_response, request, settings, "value", max_age=3600)
+    set_auth_cookie(set_response, policy, "value", max_age=3600)
     clear_response = Response()
-    if mode == "interaction":
-        clear_auth_cookie(clear_response, request, settings, cookie_name)
-    else:
-        clear_auth_cookie(clear_response, request, settings)
-    set_attrs = assert_set_cookie(set_response, cookie_name, expected_secure)
-    assert_expired_cookie(clear_response, cookie_name, expected_secure, set_attrs)
+    clear_auth_cookie(clear_response, request, settings)
+    set_attrs = assert_set_cookie(set_response, cookie_name, profile.secure)
+    assert_expired_cookie(clear_response, cookie_name, profile.secure, set_attrs)
+
+
+def test_interaction_cookie_clear_matches_set_attributes(profile):
+    settings = _settings(profile.environment)
+    request = _request(profile.scheme)
+    cookie_name = get_oidc_interaction_cookie_name(settings, request)
+    assert cookie_name == ("__Host-oidc_interaction" if profile.secure else "oidc_interaction")
+    policy = AuthCookiePolicy(request, settings)
+    set_response = Response()
+    set_oidc_interaction_cookie(set_response, policy, "value", max_age=300)
+    clear_response = Response()
+    clear_auth_cookie(clear_response, request, settings, cookie_name)
+    set_attrs = assert_set_cookie(set_response, cookie_name, profile.secure)
+    assert_expired_cookie(clear_response, cookie_name, profile.secure, set_attrs)
 
 
 def assert_set_cookie(response, cookie_name, expected_secure):

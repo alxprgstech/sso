@@ -55,6 +55,19 @@ class Fixtures(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 check_results({"a": "ok"}, observed, "fixture")
 
+    def test_result_mismatch_diagnostics_are_redacted(self):
+        check_results({"a": "ok"}, {"a": "ok"}, "fixture")
+        with self.assertRaises(SystemExit) as ctx:
+            check_results(
+                {"a": "ok", "missing": "ok"},
+                {"a": "private-value", "private-key": "ok"},
+                "fixture",
+            )
+        self.assertEqual(
+            str(ctx.exception),
+            "fixture: missing=['missing'], extra_count=1, mismatched=['a']",
+        )
+
     def test_schemas(self):
         # Required by the stand-alone compliance suite (not a production dependency).
         import jsonschema
