@@ -304,6 +304,16 @@ impl SsoClient {
         if d.issuer != self.cfg().issuer {
             return Err(SsoError::Discovery);
         }
+        // All canonical routes in one OP document share BASE_URL. A configured
+        // transport override must not make a mixed-origin document valid.
+        let prefix = d
+            .authorization_endpoint
+            .strip_suffix("/oauth/authorize")
+            .filter(|value| {
+                *value == self.cfg().issuer.trim_end_matches('/')
+                    || *value == self.cfg().transport.as_str().trim_end_matches('/')
+            })
+            .ok_or(SsoError::Discovery)?;
         for (url, path) in [
             (&d.authorization_endpoint, "/oauth/authorize"),
             (&d.token_endpoint, "/oauth/token"),
@@ -312,7 +322,7 @@ impl SsoClient {
             (&d.end_session_endpoint, "/oauth/logout"),
             (&d.userinfo_endpoint, "/oauth/userinfo"),
         ] {
-            if self.back(url)?.path() != path {
+            if url.strip_prefix(prefix) != Some(path) {
                 return Err(SsoError::Discovery);
             }
         }

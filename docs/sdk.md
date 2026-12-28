@@ -99,9 +99,9 @@ proof = await sso.consume_step_up_proof(
 # Только после этого выполняйте действие; повторный consume невозможен.
 ```
 
-`create_step_up_request` генерирует PKCE S256, state и nonce; `StepUpRequest` хранит их и не печатает в repr. `consume_step_up_proof` обязательно выполняет server-side redemption с Basic client authentication; локальная проверка подписи не считается доказательством одноразовости. SDK проверяет `token_use=external_step_up_proof`, `aud=client_id`, issuer, подпись RS256 через JWKS, время, subject, action, payload hash, assurance (`acr`), факторы (`amr`) и nonce. Истёкший, повторно погашенный, чужой или изменённый proof приводит к `StepUpExpiredError`, `StepUpReplayError`, `StepUpBindingError` или `StepUpRejectedError`; `StepUpUnavailableError` означает disabled/policy, `StepUpPolicyError` — недоступный способ. Не сохраняйте proof/токены в localStorage/sessionStorage и не передавайте client secret в браузер.
+`create_step_up_request` генерирует PKCE S256, state и nonce; `StepUpRequest` хранит их и не печатает в repr. `description` — однострочный текст не длиннее 280 символов без `<>`/control-символов; он должен содержать только минимальное описание операции или короткую ссылку (например, короткий UUID) без ФИО, контактов, токенов и иных ПД, поскольку SSO хранит его до `expires_at` и удаляет maintenance-задачей. `consume_step_up_proof` обязательно выполняет server-side redemption с Basic client authentication; локальная проверка подписи не считается доказательством одноразовости. SDK проверяет `token_use=external_step_up_proof`, `aud=client_id`, issuer, подпись RS256 через JWKS, время, subject, action, payload hash, assurance (`acr`), факторы (`amr`) и nonce. Истёкший, повторно погашенный, чужой или изменённый proof приводит к `StepUpExpiredError`, `StepUpReplayError`, `StepUpBindingError` или `StepUpRejectedError`; `StepUpUnavailableError` означает disabled/policy, `StepUpPolicyError` — недоступный способ. Не сохраняйте proof/токены в localStorage/sessionStorage и не передавайте client secret в браузер.
 
-Серверный протокол: `POST /api/v1/step-up/requests`, `GET /api/v1/step-up/requests/{token}`, `POST .../passkey/options`, `POST .../verify`, `POST .../deny`, `POST /api/v1/step-up/redeem`. Browser endpoints используют cookie+CSRF; creation/redeem — Basic client authentication. Код живёт не более 60 секунд, request — настроенный TTL (30–300), pending requests ограничены. Recovery codes в step-up не участвуют; strict требует Passkey UV + свежий password, mfa допускает Passkey UV либо password+TOTP. Точный бандл/проверка изолированного wheel — [testing](testing/README.md), пример RP — [examples/step-up-rp](../examples/step_up_rp.py).
+Серверный протокол: `POST /api/v1/step-up/requests`, `GET /api/v1/step-up/requests/{request_token}`, `POST .../passkey/options`, `POST .../verify`, `POST .../deny`, `POST /api/v1/step-up/redeem`. Browser endpoints используют cookie+CSRF; creation/redeem — Basic client authentication. Код живёт не более 60 секунд, request — настроенный TTL (30–300), pending requests ограничены. `deny` не создаёт proof и возвращает `redirect_to` на точный зарегистрированный redirect URI с `error=access_denied`, `state` и `iss` без `code`; RP должен обработать `error` как отмену без изменения данных. Управление Redirect URIs существующего клиента — `PUT /api/v1/admin/clients/{client_id}/redirect-uris` (admin + свежая reauth + CSRF, точный список, подтверждение удаления, аудит количеств; см. [api](api.md)). Recovery codes в step-up не участвуют; strict требует Passkey UV + свежий password, mfa допускает Passkey UV либо password+TOTP. Точный бандл/проверка изолированного wheel — [testing](testing/README.md), пример RP — [examples/step-up-rp](../examples/step_up_rp.py).
 
 FastAPI API-защита:
 
@@ -142,3 +142,27 @@ SSOClient по умолчанию принимает только HTTPS, certifi
 
 
 OIDC authorize поддерживает `response_mode=query`/отсутствие параметра. `acr_values` в обычном authorize явно отклоняется; signed `acr` показывает достигнутую assurance, а транзакционное подтверждение определяется отдельным external step-up. См. [API](api.md#контракт-oidc-authorize).
+
+### Локальная совместимость с MP: подтверждение удаления
+
+Отдельный прогон использует мигрированную, явно помеченную тестовую БД PostgreSQL
+SSO, временный HTTP-сервер на loopback и **SDK из закреплённого wheel самого MP**.
+В окружении SSO с тестовыми зависимостями и обычными настройками локальной
+тестовой БД: `MP_CONSUMER_ROOT=/path/to/mp-ryazanskiy python -m pytest -q tests/mp_consumer_live.py`.
+Отсутствующий checkout или неподдерживаемый digest wheel считается ошибкой, а не skip.
+Проверяются отмена с точным callback, отсутствие кода при отказе, password+TOTP,
+state/issuer, одноразовое погашение и принятие подписанного proof функцией
+`mp.reset.step_up.validate_claims`. Тест не обращается к рабочему аккаунту или
+внешним доменам и не удаляет участника. Приёмка веб-интерфейса MP и production
+выполняется отдельно.
+
+Отдельный тест `tests/mp_service_live.py` также вызывает **настоящий сервис MP и
+его HTTP callback**, используя вторую пустую, мигрированную тестовую БД MP.
+К указанным переменным добавьте `MP_CONSUMER_PYTHON` (абсолютный путь к Python
+с зависимостями MP) и `MP_CONTRACT_DATABASE_URL` (выделенный PostgreSQL
+`mp_test@127.0.0.1:5440/mp_test`, драйвер `postgresql+psycopg`).
+Не используйте общую БД: запуск требует отсутствия участников, создаёт
+синтетического оператора и запись для удаления; по окончании уничтожьте
+временный стенд. Проверяются HTTP 303 при отмене и возврате, replay,
+точное подтверждение имени, одноразовое удаление и аудит. Реальный браузер,
+выданный production-клиент, TLS и рабочие данные данным тестом не проверяются.

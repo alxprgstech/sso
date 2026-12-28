@@ -31,7 +31,7 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
     await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
     first = User(
         username="migration_case_one",
-        email="Case@Example.Test",
+        email="\tCase@Example.Test\u00a0",
         is_active=True,
         email_verified=True,
     )
@@ -77,7 +77,7 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
         )
     ).all()
     assert [tuple(row) for row in rows] == [
-        ("migration_case_one", "Case@Example.Test"),
+        ("migration_case_one", "\tCase@Example.Test\u00a0"),
         ("migration_case_two", "case@example.test"),
     ]
     assert (await pg_session.scalar(text("SELECT to_regclass('uq_users_email_lower')"))) is None
@@ -94,7 +94,7 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
             request_details={},
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
         )
-        for index, value in enumerate(("Pending@Example.Test", "pending@example.test"))
+        for index, value in enumerate(("\u3000Pending@Example.Test\r\n", "pending@example.test"))
     ]
     pg_session.add_all(pending)
     await pg_session.flush()
@@ -105,7 +105,7 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
         await pg_session.scalar(
             text("SELECT email FROM users WHERE username = 'migration_case_one'")
         )
-        == "Case@Example.Test"
+        == "\tCase@Example.Test\u00a0"
     )
     await pg_session.delete(pending[1])
     await pg_session.flush()
@@ -117,6 +117,12 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
         )
     ).scalar_one()
     assert normalized == "case@example.test"
+    assert (
+        await pg_session.scalar(
+            text("SELECT email FROM pending_registrations WHERE username = 'pending_0'")
+        )
+        == "pending@example.test"
+    )
     assert await pg_session.scalar(text("SELECT to_regclass('uq_users_email_lower')")) is not None
     with pytest.raises(Exception):
         await pg_session.execute(

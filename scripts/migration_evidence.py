@@ -1,0 +1,135 @@
+"""Non-executable migration source evidence. Does not authorize live DDL.
+
+Build from immutable Git objects, not ignored/untracked checkout files. The
+outer verified artifact binds this declaration to a Docker archive config ID.
+Validation of the loaded image, role grants, live history, backup and recovery
+is a separate operator duty. This file is deliberately dependency-free.
+"""
+from __future__ import annotations
+
+import ast
+import hashlib
+import re
+import subprocess
+from pathlib import Path
+
+SCHEMA = "alxprgs.migration-evidence/v1"
+REV = re.compile(r"[A-Za-z0-9_]{1,128}")
+HEX = re.compile("[0-9a-f]{40}")
+CONFIG = {
+    "mp": ("alembic", "src/mp", "app", "mp_migrator", "DATABASE_URL"),
+    "sso": ("backend/alembic", "backend/app", "backend", "sso_migrator", "DATABASE_URL_SYNC"),
+}
+
+
+def _git(root: Path, *args: str) -> bytes:
+    return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=root,
+                                   stderr=subprocess.DEVNULL, timeout=30)
+
+
+def _literal_edge(blob: bytes):
+    """Only direct top-level literal declarations; never import a migration."""
+    keys = {"revision", "down_revision", "depends_on", "branch_labels"}
+    tree = ast.parse(blob)
+    declarations = {}
+    seen = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            tgt = stmt.targets[0]
+        elif isinstance(stmt, ast.AnnAssign):
+            tgt = stmt.target
+        else:
+            continue
+        if isinstance(tgt, ast.Name) and tgt.id in keys:
+            if tgt.id in declarations or stmt.value is None:
+                raise ValueError("ambiguous migration metadata")
+            declarations[tgt.id] = ast.literal_eval(stmt.value)
+            seen.add(id(tgt))
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del))
+                and node.id in keys and id(node) not in seen):
+            raise ValueError("dynamic migration metadata")
+    rev, parent = declarations["revision"], declarations["down_revision"]
+    if (not isinstance(rev, str) or not REV.fullmatch(rev)
+            or (parent is not None and (not isinstance(parent, str) or not REV.fullmatch(parent)))
+            or any(declarations.get(k) not in (None, (), []) for k in ("depends_on", "branch_labels"))):
+        raise ValueError("unqualified revision graph")
+    return rev, parent
+
+
+def evidence(root: Path, app: str, commit: str, head: str, image: str, transport_digest: str) -> dict:
+    prefix, python_path, role, db_role, url_name = CONFIG[app]
+    if (not HEX.fullmatch(commit) or not REV.fullmatch(head)
+            or not re.fullmatch("sha256:[0-9a-f]{64}", image)
+            or not re.fullmatch("[0-9a-f]{64}", transport_digest)):
+        raise ValueError("invalid outer migration identity")
+    ini_path = prefix + ".ini"
+    root_tree = _git(root, "rev-parse", commit + "^{tree}").decode().strip()
+    app_tree = _git(root, "rev-parse", commit + ":" + python_path).decode().strip()
+    if not HEX.fullmatch(root_tree) or not HEX.fullmatch(app_tree):
+        raise ValueError("invalid source tree binding")
+    common = {"schema": SCHEMA, "app": app, "commit": commit, "head": head,
+              "git_tree": root_tree, "application_tree": app_tree,
+              "image_role": role, "image_config": image, "migrations": transport_digest}
+    complete = hashlib.sha256()
+    published = hashlib.sha256()
+    rows = []
+    ini = None
+    total = 0
+    data = _git(root, "ls-tree", "-r", "-l", "-z", commit, "--", prefix, ini_path)
+    entries = []
+    for entry in data.rstrip(b"\0").split(b"\0"):
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, oid, size = meta.split()
+        name = name.decode("utf-8")
+        if (mode not in (b"100644", b"100755") or kind != b"blob"
+                or not HEX.fullmatch(oid.decode()) or int(size) > 2 * 1024**2
+                or len(entries) >= 1024):
+            return {**common, "state": "not-qualified", "reason": "unsupported-source-inventory"}
+        total += int(size)
+        if total > 32 * 1024**2:
+            return {**common, "state": "not-qualified", "reason": "unsupported-source-inventory"}
+        entries.append((name, oid.decode(), int(size)))
+    # pathlib.Path ordering used by both transport publishers compares path components.
+    for name, oid, size in sorted(entries, key=lambda row: tuple(row[0].split("/"))):
+        raw = _git(root, "cat-file", "blob", oid)
+        if len(raw) != size:
+            raise ValueError("incomplete Git object")
+        if name == ini_path:
+            ini = raw
+            continue
+        if not name.startswith(prefix + "/"):
+            raise ValueError("unexpected migration source path")
+        if name.endswith(".py"):
+            published.update(name.encode() + (b"\0" if app == "mp" else b"") + raw)
+        if name.startswith(prefix + "/versions/") and name.endswith(".py"):
+            try:
+                if name.endswith("/__init__.py") and not ast.parse(raw).body:
+                    continue
+                rev, parent = _literal_edge(raw)
+            except (ValueError, KeyError, TypeError, SyntaxError, RecursionError):
+                return {**common, "state": "not-qualified", "reason": "unsupported-revision-metadata"}
+            rows.append({"revision": rev, "parent": parent,
+                         "path": name, "sha256": hashlib.sha256(raw).hexdigest()})
+    if ini is None:
+        raise ValueError("alembic.ini missing")
+    if app == "mp":
+        published.update(ini)
+    if published.hexdigest() != transport_digest:
+        raise ValueError("published migration digest is not the committed source")
+    for name, oid, _size in sorted(entries):
+        if name != ini_path:
+            complete.update(name.encode() + b"\0" + oid.encode() + b"\0")
+    parents = {r["revision"]: r["parent"] for r in rows}
+    seen = set()
+    current = head
+    while current is not None and current in parents and current not in seen:
+        seen.add(current)
+        current = parents[current]
+    if not rows or current is not None or len(seen) != len(rows):
+        return {**common, "state": "not-qualified", "reason": "nonlinear-or-incomplete-graph"}
+    return {**common, "state": "source-described", "source_tree_digest": complete.hexdigest(),
+            "ini_sha256": hashlib.sha256(ini).hexdigest(),
+            "graph": sorted(rows, key=lambda r: r["revision"]),
+            "execution_profile": {"argv": ["alembic", "upgrade", head], "db_role": db_role,
+                                  "url_env": url_name, "postcondition": "operator-reviewed/v1"}}

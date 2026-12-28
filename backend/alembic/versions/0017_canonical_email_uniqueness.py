@@ -16,6 +16,16 @@ branch_labels = None
 depends_on = None
 
 
+# Freeze the Unicode whitespace recognized by Python 3.11–3.13 str.strip().
+# PostgreSQL btrim(value) removes only ASCII space and locale character
+# classes differ between deployments. Never import mutable app policy here.
+_EMAIL_TRIM_CHARS = (
+    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
 def upgrade() -> None:
     connection = op.get_bind()
     # Keep the preflight and rewrite in the same writer fence. Counts suffice:
@@ -34,11 +44,12 @@ def upgrade() -> None:
                 FROM (
                     SELECT count(*) AS group_size
                     FROM {table}
-                    GROUP BY lower(btrim(email))
+                    GROUP BY lower(btrim(email, :trim_chars))
                     HAVING count(*) > 1
                 ) AS collisions
                 """
-            )
+            ),
+            {"trim_chars": _EMAIL_TRIM_CHARS},
         ).one()
         if groups:
             raise RuntimeError(
@@ -48,8 +59,10 @@ def upgrade() -> None:
     for table in ("users", "pending_registrations", "email_verification_tokens"):
         connection.execute(
             sa.text(
-                f"UPDATE {table} SET email = lower(btrim(email)) WHERE email <> lower(btrim(email))"
-            )
+                f"UPDATE {table} SET email = lower(btrim(email, :trim_chars)) "
+                "WHERE email <> lower(btrim(email, :trim_chars))"
+            ),
+            {"trim_chars": _EMAIL_TRIM_CHARS},
         )
     op.execute(sa.text("CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email))"))
 

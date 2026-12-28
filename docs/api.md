@@ -46,6 +46,10 @@ OIDC access/ID tokens содержат `amr` (`pwd`, `otp`, `hwk`, `mfa`) и `ac
 
 `PATCH /api/v1/admin/clients/{client_id}/step-up` (admin + внутренний reauth/CSRF) задаёт `step_up_enabled`, assurance levels, actions и max TTL. Включать step-up можно только confidential-клиенту; пустые списки при включении отклоняются. Существующие public/legacy клиенты не получают возможность автоматически.
 
+`PUT /api/v1/admin/clients/{client_id}/redirect-uris` (admin + внутренний reauth/CSRF) заменяет точный список `redirect_uris` существующего клиента. Каждый URI проверяется теми же правилами транспорта, что и регистрация (без wildcard, credentials, fragment и опасных схем), дубликаты отклоняются. Удаление уже зарегистрированных URI требует точного совпадения `confirm_removed_redirect_uris` с удаляемым множеством; без подтверждения запрос отклоняется. Изменение пишет `oidc_client_redirects_updated` в аудит с `client_id` и количествами добавленных/удалённых URI (сами URL в аудит не попадают). Следующий запрос/погашение с удалённым redirect отклоняется как `step_up_client_policy_changed`/`invalid_grant`.
+
+`POST /api/v1/step-up/requests/{request_token}/deny` завершает pending-запрос статусом `denied`, не создаёт proof и возвращает `redirect_to` на точный зарегистрированный redirect URI с `error=access_denied`, `state` и `iss` (без `code`, с сохранением зарегистрированных query-параметров). UI SSO возвращает браузер в приложение; доверенный клиент обрабатывает `error` без изменения данных. `description` передаётся только как минимальное безопасное описание действия без ФИО, контактов и иных ПД; SSO хранит его до `expires_at` и удаляет maintenance-задачей.
+
 Privacy/legal/deletion и telemetry-контракты: [privacy.md](privacy.md), [observability.md](observability.md). Pending deletion допускает только ограниченное управление/выход; нет публичного API немедленного физического удаления. Body budget64KiB/10s; 413/408 при превышении. Quotas429 и инфраструктурные503 не означают успешной аутентификации.
 
 `GET /health/identity` — небольшой публичный runtime-контракт для CD: при готовой БД и известной встроенной build metadata возвращает `200` и ровно `{"status":"ready","database":"connected","commit_sha":"<40 lowercase hex>"}`; при недоступной БД или отсутствии/повреждении metadata — `503` с `status=unavailable` и тем же полем `commit_sha` (пустая строка, если SHA неизвестен). Ответ содержит только эти поля, не включает конфигурацию, пути сервера, запросные данные или секреты и всегда имеет `Cache-Control: no-store`/`Pragma: no-cache`. Endpoint не заменяет `/health/ready` для мониторинга и не доказывает корректность установки без опубликованного frontend `build-info.json`.
@@ -123,6 +127,7 @@ Privacy/legal/deletion и telemetry-контракты: [privacy.md](privacy.md)
 | POST | `/api/v1/step-up/requests/{request_token}/deny` |
 | POST | `/api/v1/step-up/requests/{request_token}/passkey/options` |
 | POST | `/api/v1/step-up/requests/{request_token}/verify` |
+| PUT | `/api/v1/admin/clients/{client_id}/redirect-uris` |
 | GET | `/api/v1/step-up/requests/{request_token}` |
 | POST | `/oauth/logout` |
 | POST | `/oauth/revoke` |

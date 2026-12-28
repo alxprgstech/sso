@@ -23,6 +23,7 @@ from jwt import PyJWKSet
 from pydantic import ValidationError
 
 from alxprgs_sso.exceptions import (
+    AuthorizationError,
     ConfigurationError,
     DiscoveryError,
     InvalidTokenError,
@@ -946,8 +947,10 @@ class SSOClient:
             self.server_url + "/oauth/userinfo",
             headers={"Authorization": "Bearer " + access_token},
         )
-        if status >= 500:
-            raise NetworkError("UserInfo unavailable")
+        if status == 401:
+            raise InvalidTokenError("UserInfo rejected the access token")
+        if status == 403:
+            raise AuthorizationError("UserInfo access denied")
         if status != 200:
             raise ProtocolError(f"UserInfo request refused (HTTP {status})")
         try:

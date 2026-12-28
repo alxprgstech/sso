@@ -128,6 +128,57 @@
         "error": "temporarily_unavailable"
       },
       "expected": "network"
+    },
+    {
+      "name": "http.discovery_missing_userinfo",
+      "op": "authorize",
+      "method": "GET",
+      "path": "/.well-known/openid-configuration",
+      "status": 200,
+      "body": {
+        "issuer": "https://issuer.example.test",
+        "authorization_endpoint": "https://issuer.example.test/oauth/authorize",
+        "jwks_uri": "https://issuer.example.test/.well-known/jwks.json",
+        "token_endpoint": "https://issuer.example.test/oauth/token",
+        "revocation_endpoint": "https://issuer.example.test/oauth/revoke",
+        "end_session_endpoint": "https://issuer.example.test/oauth/logout"
+      },
+      "expected": "discovery"
+    },
+    {
+      "name": "http.discovery_incorrect_userinfo",
+      "op": "authorize",
+      "method": "GET",
+      "path": "/.well-known/openid-configuration",
+      "status": 200,
+      "body": {
+        "issuer": "https://issuer.example.test",
+        "authorization_endpoint": "https://issuer.example.test/oauth/authorize",
+        "jwks_uri": "https://issuer.example.test/.well-known/jwks.json",
+        "token_endpoint": "https://issuer.example.test/oauth/token",
+        "revocation_endpoint": "https://issuer.example.test/oauth/revoke",
+        "end_session_endpoint": "https://issuer.example.test/oauth/logout",
+        "userinfo_endpoint": "https://issuer.example.test/noncanonical"
+      },
+      "expected": "discovery"
+    },
+    {
+      "name": "http.userinfo_401",
+      "op": "userinfo",
+      "method": "GET",
+      "path": "/oauth/userinfo",
+      "status": 401,
+      "body": {},
+      "expected": "invalid_token"
+    },
+    {
+      "name": "http.userinfo_403",
+      "op": "userinfo",
+      "method": "GET",
+      "path": "/oauth/userinfo",
+      "status": 403,
+      "body": {},
+      "expected": "authorization"
     }
   ]
 }

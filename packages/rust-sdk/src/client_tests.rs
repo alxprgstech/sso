@@ -162,6 +162,10 @@ async fn discovery_checks_each_endpoint_and_issuer() {
     *m.discovery.write().await = Some(d.clone());
     assert!(matches!(c.discovery().await, Err(SsoError::Discovery)));
     d["token_endpoint"] = json!(format!("{}/oauth/token", m.base));
+    d["userinfo_endpoint"] = json!("https://issuer.example.test/oauth/userinfo");
+    *m.discovery.write().await = Some(d.clone());
+    assert!(matches!(c.discovery().await, Err(SsoError::Discovery)));
+    d["userinfo_endpoint"] = json!(format!("{}/oauth/userinfo", m.base));
     d["issuer"] = json!(&m.base);
     *m.discovery.write().await = Some(d);
     assert!(matches!(c.discovery().await, Err(SsoError::Discovery)));

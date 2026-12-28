@@ -28,6 +28,7 @@ META = {
     "issuer": OP,
     "authorization_endpoint": OP + "/oauth/authorize",
     "token_endpoint": OP + "/oauth/token",
+    "userinfo_endpoint": OP + "/oauth/userinfo",
     "jwks_uri": OP + "/.well-known/jwks.json",
     "revocation_endpoint": OP + "/oauth/revoke",
     "end_session_endpoint": OP + "/oauth/logout",
@@ -79,7 +80,12 @@ async def test_cached_discovery_and_jwks_singleflight_do_not_block_event_loop():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "change",
-    [{"issuer": "https://other.invalid"}, {"token_endpoint": "https://other.invalid/oauth/token"}],
+    [
+        {"issuer": "https://other.invalid"},
+        {"token_endpoint": "https://other.invalid/oauth/token"},
+        {"userinfo_endpoint": OP + "/other-route"},
+        {"userinfo_endpoint": None},
+    ],
 )
 async def test_untrusted_discovery_not_cached(change):
     c, isolated = op(lambda _: httpx.Response(200, json=META | change))

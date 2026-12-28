@@ -38,6 +38,7 @@ def http_results(lang: str, bundle: dict, base: str, state, env: dict[str, str])
         "description": "SDK test",
         "payload_hash": DIGEST,
         "refresh_token": secrets.token_urlsafe(32),
+        "access_token": next(c["token"] for c in bundle["cases"] if c["name"] == "access.valid"),
         "ttl_seconds": 120,
     }
     results = {}

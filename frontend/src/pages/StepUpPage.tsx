@@ -194,7 +194,7 @@ function StepUpTransaction({ token, returnPath }: { token: string; returnPath: s
   }, [load]);
 
   useEffect(() => {
-    if (screen !== "success" || !redirectTo) return;
+    if ((screen !== "success" && screen !== "cancelled") || !redirectTo) return;
     const timer = window.setTimeout(() => {
       window.location.assign(redirectTo);
     }, 1100);
@@ -333,7 +333,8 @@ function StepUpTransaction({ token, returnPath }: { token: string; returnPath: s
     setBusy(true);
     setError(null);
     try {
-      await api.denyStepUpRequest(token);
+      const result = await api.denyStepUpRequest(token);
+      setRedirectTo(result.redirect_to ?? null);
       setScreen("cancelled");
     } catch (caught: unknown) {
       setError(mapError(caught));
@@ -392,16 +393,33 @@ function StepUpTransaction({ token, returnPath }: { token: string; returnPath: s
     return (
       <AuthSurface
         title="Действие отменено"
-        description="Разрешение не выдано. Приложение не получит подтверждение."
+        description={
+          redirectTo
+            ? "Разрешение не выдано. Возвращаем вас в приложение — запись не изменена."
+            : "Разрешение не выдано. Приложение не получит подтверждение."
+        }
         step="step-up-cancelled"
       >
         <div className="step-up-outcome step-up-outcome-cancelled" role="status">
           <XCircle size={28} aria-hidden="true" />
-          <p>Вы можете закрыть эту страницу и вернуться в приложение.</p>
+          <p>
+            {redirectTo
+              ? "Подтверждение отменено. Если переход не начался, используйте кнопку ниже."
+              : "Вы можете закрыть эту страницу и вернуться в приложение."}
+          </p>
         </div>
-        <Button className="w-full" onClick={() => window.location.assign("/")}>
-          Перейти в SSO
-        </Button>
+        {redirectTo ? (
+          <Button
+            className="w-full"
+            onClick={() => window.location.assign(redirectTo)}
+          >
+            Вернуться в приложение
+          </Button>
+        ) : (
+          <Button className="w-full" onClick={() => window.location.assign("/")}>
+            Перейти в SSO
+          </Button>
+        )}
       </AuthSurface>
     );
   }

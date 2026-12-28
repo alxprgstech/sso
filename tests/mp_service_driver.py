@@ -1,0 +1,157 @@
+"""Private acceptance fixture on an empty disposable mp_test only."""
+
+import hashlib
+import json
+import os
+import sys
+import uuid
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+
+def run(root, p):
+    from sqlalchemy import select
+    from sqlalchemy.engine import make_url
+
+    url = make_url(os.environ["MP_CONTRACT_DATABASE_URL"])
+    if (url.drivername, url.host, url.port, url.username, url.database) != (
+        "postgresql+psycopg",
+        "127.0.0.1",
+        5440,
+        "mp_test",
+        "mp_test",
+    ) or url.query:
+        raise RuntimeError("Only a dedicated local test database is supported")
+    wheel = root / "vendor/alxprgs_sso-0.3.0-py3-none-any.whl"
+    if (
+        hashlib.sha256(wheel.read_bytes()).hexdigest()
+        != "66bab4529d026130bbff87c5f8711733d266fe1d84994ec2e11e78d617275dad"
+    ):
+        raise RuntimeError("Unreviewed consumer SDK")
+    sys.path[:0] = [str(wheel), str(root / "src")]
+    from types import SimpleNamespace
+
+    from alxprgs_sso import SSOClient
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from mp.auth.service import digest
+    from mp.config import Settings
+    from mp.db.base import utc_now
+    from mp.db.session import Database
+    from mp.domain import Conflict
+    from mp.members.api import router
+    from mp.members.deletion import MemberDeletionService
+    from mp.members.service import MemberService
+    from mp.models import AuditEntry, Member, MemberDeletionGrant, MemberRole, Role, WebSession
+
+    if urlsplit(p["base"]).hostname != "127.0.0.1":
+        raise RuntimeError("Loopback provider required")
+    marker = hashlib.sha256(p["handle"].encode()).hexdigest()[:16]
+    target_name = "Синтетический участник " + marker
+    cfg = Settings(
+        _env_file=None,
+        environment="test",
+        database_url=os.environ["MP_CONTRACT_DATABASE_URL"],
+        session_secret_key=p["sealkey"],
+        web_origin="https://mp.example.test",
+        sso_server_url=p["base"],
+        sso_transport_profile="local",
+        sso_expected_issuer=p["issuer"],
+        sso_client_id=p["client"],
+        sso_client_secret=p["secret"],
+        members_delete_step_up_redirect_uri=p["callback"],
+    )
+    db = Database(cfg)
+    sdk = SSOClient(
+        p["base"], p["client"], p["secret"], expected_issuer=p["issuer"], transport_profile="local"
+    )
+    service = MemberDeletionService(db, cfg, sdk)
+    if p["op"] == "seed":
+        with db.session() as s, s.begin():
+            # A fresh DB is mandatory. Never use an existing account or member.
+            if s.scalar(select(Member.id).limit(1)) is not None:
+                raise RuntimeError("MP database is not fresh")
+            MemberService._seed_roles(s)
+            admin = s.scalar(select(Role).where(Role.code == "admin"))
+            actor = Member(
+                full_name="Синтетический оператор",
+                issuer=p["issuer"],
+                sub=p["subject"],
+                application_status="approved",
+            )
+            target = Member(full_name=target_name, application_status="pending")
+            s.add_all([actor, target])
+            s.flush()
+            s.add(MemberRole(member_id=actor.id, role_id=admin.id))
+            s.add(
+                WebSession(
+                    member_id=actor.id,
+                    session_handle_hash=digest(p["handle"]),
+                    csrf_token_hash=digest("synthetic"),
+                    expires_at=utc_now() + timedelta(minutes=10),
+                    access_expires_at=utc_now(),
+                )
+            )
+            return {"actor": str(actor.id), "target": str(target.id)}
+    actor, target = uuid.UUID(p["actor"]), uuid.UUID(p["target"])
+    if p["op"] == "start":
+        started = service.start(actor, p["handle"], target)
+        return {
+            "token": urlsplit(started["authorization_url"]).path.split("/")[-1],
+            "grant": started["grant_id"],
+        }
+    grant = uuid.UUID(p["grant"])
+    if p["op"] == "callback":
+        app = FastAPI()
+        app.include_router(router)
+        app.state.settings = cfg
+        app.state.database = db
+        app.state.auth = SimpleNamespace(sdk=sdk)
+        # Actual FastAPI route and service; no external redirect followed.
+        resp = TestClient(app).get(
+            "/api/v1/members/deletion/callback", params=p["query"], follow_redirects=False
+        )
+        with db.session() as s:
+            row = s.get(MemberDeletionGrant, grant)
+            return {
+                "http": resp.status_code,
+                "status": row.status,
+                "target_exists": s.get(Member, target) is not None,
+                "code": parse_qs(urlsplit(resp.headers["location"]).query).get("code", [""])[0],
+            }
+    if p["op"] == "finish":
+        with db.session() as s:
+            if (
+                s.get(Member, target).full_name != target_name
+                or s.get(MemberDeletionGrant, grant).status != "verified"
+            ):
+                raise RuntimeError("Not a verified synthetic target of this run")
+        try:
+            service.delete(actor, p["handle"], target, grant, "Неверное имя")
+        except Conflict:
+            pass
+        else:
+            raise AssertionError("confirmation")
+        service.delete(actor, p["handle"], target, grant, target_name)
+        with db.session() as s:
+            status = s.get(MemberDeletionGrant, grant).status
+            return {
+                "status": status,
+                "absent": s.get(Member, target) is None,
+                "audit": s.scalar(
+                    select(AuditEntry.id).where(
+                        AuditEntry.actor_member_id == actor, AuditEntry.action == "member.deleted"
+                    )
+                )
+                is not None,
+            }
+    raise ValueError("bad op")
+
+
+if __name__ == "__main__":
+    try:
+        result = run(Path(sys.argv[1]).resolve(), json.load(sys.stdin))
+    except Exception as exc:
+        result = {"driver_failure": type(exc).__name__}
+    print(json.dumps(result))

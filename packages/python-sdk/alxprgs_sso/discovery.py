@@ -42,6 +42,10 @@ class DiscoveryDocument:
             "revocation_endpoint": prefix + "/oauth/revoke",
             "end_session_endpoint": prefix + "/oauth/logout",
         }
+        # UserInfo is always fetched through the pinned transport, but its
+        # advertised route must still be consistent with the complete profile.
+        if raw.get("userinfo_endpoint") != prefix + "/oauth/userinfo":
+            raise DiscoveryError("Unsupported ALXPRGS discovery endpoint")
         for key, value in endpoints.items():
             if raw.get(key) != value:
                 raise DiscoveryError("Unsupported ALXPRGS discovery endpoint")

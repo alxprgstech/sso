@@ -13,6 +13,11 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+if __name__ == "__main__" and not __package__:
+    from migration_evidence import evidence as migration_source_evidence
+else:
+    from scripts.migration_evidence import evidence as migration_source_evidence
+
 ROOT = Path(__file__).resolve().parents[1]
 POSTGRES = (
     "postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea"
@@ -157,6 +162,9 @@ def main() -> None:
             "image_bytes": (stage / "images.tar").stat().st_size,
             "files": {},
         }
+        manifest["migration_evidence"] = migration_source_evidence(
+            ROOT, "sso", args.sha, revision[1], images[backend_tag], manifest["migrations"]
+        )
         for path in stage.rglob("*"):
             if path.is_file():
                 with path.open("rb") as source:
