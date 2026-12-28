@@ -70,6 +70,17 @@ jobs:
       - name: Execute reset safety regressions with UTF-8 and Cyrillic paths
         run: python -m pytest tests/test_reset_local_ps1.py tests/test_start_ps1.py tests/test_windows_native_encoding.py tests/test_database_guard.py tests/test_migration_metadata.py tests/test_production_keys.py -m "not postgres" -v
 
+  email-request-policy:
+    name: Refuse mandatory SES acceptance outside main
+    if: inputs.run_email_tests && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Reject untrusted ref
+        run: |
+          echo '::error::Explicit SES/Testmail acceptance requires trusted main'
+          exit 1
+
   email-e2e-credentials:
     name: Check availability of CI AWS credentials
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.run_email_tests)

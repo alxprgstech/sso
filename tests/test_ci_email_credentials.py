@@ -162,3 +162,22 @@ def test_real_ses_gate_requires_complete_approved_test_configuration(required, m
         value not in captured
         for value in (access_marker, secret_marker, testmail_marker, "qa@example.test")
     )
+
+
+def test_explicit_email_acceptance_refuses_non_main_without_secrets(tmp_path):
+    jobs = load_workflow("ci.yml")["jobs"]
+    policy = jobs["email-request-policy"]
+    assert policy["if"] == "inputs.run_email_tests && github.ref != 'refs/heads/main'"
+    assert len(policy["steps"]) == 1
+    step = policy["steps"][0]
+    assert "env" not in step and "uses" not in step and "secrets." not in step["run"]
+    result = subprocess.run(
+        [bash_executable(), "--noprofile", "--norc", "-e", "-c", step["run"]],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 1
+    assert "requires trusted main" in result.stdout
