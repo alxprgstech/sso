@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -283,10 +284,18 @@ def test_status_reports_operator_identity_before_the_first_deployment(
     monkeypatch.setattr(ctl, "locked", lambda: __import__("contextlib").nullcontext())
     monkeypatch.setattr(sys, "argv", ["ssoctl", "status"])
     previous_umask = os.umask(0o022)
+    previous_environment = dict(os.environ)
     try:
-        assert ctl.main() == 0
+        # Keep the actual privileged sanitizer active without changing later
+        # tests' PATH, database credentials, or other runner environment.
+        with patch.dict(os.environ, {"CTL_TEST_INHERITED_SENTINEL": "synthetic"}):
+            assert ctl.main() == 0
+            assert "CTL_TEST_INHERITED_SENTINEL" not in os.environ
+            assert set(os.environ) == {"PATH", "HOME", "LANG"}
     finally:
         os.umask(previous_umask)
+    if dict(os.environ) != previous_environment:
+        pytest.fail("Operator test leaked environment changes to the test runner", pytrace=False)
     output = capsys.readouterr().out
     assert output.splitlines()[0] == "Not deployed"
     assert "operator_tool=ssoctl" in output
