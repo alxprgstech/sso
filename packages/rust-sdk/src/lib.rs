@@ -12,7 +12,8 @@ mod client;
 mod verify;
 #[cfg(feature = "client")]
 pub use client::{
-    AuthorizationRequest, Discovery, SsoClient, SsoConfig, StepUpAction, StepUpRequest, UserInfo,
+    AuthorizationOptions, AuthorizationRequest, Discovery, SsoClient, SsoConfig, StepUpAction,
+    StepUpRequest, UserInfo,
 };
 #[cfg(feature = "axum")]
 pub mod axum;

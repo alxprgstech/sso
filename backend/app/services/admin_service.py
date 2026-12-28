@@ -13,9 +13,15 @@ from app.models.user import User
 from app.services.admin_client_service import (
     AdminClientService,
     ClientRegistration,
+    ClientRedirectUpdate,
     RegistrationStepUp,
 )
-from app.services.admin_user_service import AdminUserService, UserRegistration
+from app.services.admin_user_service import (
+    AdminUserService,
+    UserAccessChange,
+    UserRegistration,
+    UserUpdate,
+)
 
 
 class AdminService:
@@ -24,11 +30,9 @@ class AdminService:
     system_counts = staticmethod(AdminUserService.system_counts)
     list_users = staticmethod(AdminUserService.list_users)
     get_user_by_id = staticmethod(AdminUserService.get_user_by_id)
-    update_user = staticmethod(AdminUserService.update_user)
     revoke_all_user_sessions = staticmethod(AdminUserService.revoke_all_user_sessions)
 
     list_clients = staticmethod(AdminClientService.list_clients)
-    update_client_redirect_uris = staticmethod(AdminClientService.update_client_redirect_uris)
     rotate_client_secret = staticmethod(AdminClientService.rotate_client_secret)
     update_client_step_up = staticmethod(AdminClientService.update_client_step_up)
     delete_client = staticmethod(AdminClientService.delete_client)
@@ -87,6 +91,47 @@ class AdminService:
             step_up=policy,
         )
         return await AdminClientService.create(db, registration)
+
+    @staticmethod
+    async def update_user(
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        current_admin: User,
+        email: str | None = None,
+        is_active: bool | None = None,
+        is_superuser: bool | None = None,
+        roles: list[str] | None = None,
+        new_password: str | None = None,
+    ) -> User:
+        access = UserAccessChange(
+            is_active=is_active,
+            is_superuser=is_superuser,
+            roles=None if roles is None else tuple(roles),
+        )
+        update = UserUpdate(user_id, email, access, new_password)
+        return await AdminUserService.update(db, current_admin, update)
+
+    @staticmethod
+    async def update_client_redirect_uris(
+        db: AsyncSession,
+        client_id: str,
+        redirect_uris: list[str],
+        *,
+        confirm_removed_redirect_uris: list[str] | None = None,
+        admin_user_id: uuid.UUID | None = None,
+    ) -> OIDCClient:
+        """Replace the exact redirect allowlist, confirming removals explicitly."""
+        update = ClientRedirectUpdate(
+            client_id=client_id,
+            redirect_uris=tuple(redirect_uris),
+            confirmed_removals=(
+                None
+                if confirm_removed_redirect_uris is None
+                else tuple(confirm_removed_redirect_uris)
+            ),
+            admin_user_id=admin_user_id,
+        )
+        return await AdminClientService.update_redirects(db, update)
 
     @staticmethod
     async def list_audit_events(

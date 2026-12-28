@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from typing import NamedTuple
 
 import pytest
 
@@ -161,16 +162,32 @@ def export_receipt_inputs(tmp_path, monkeypatch):
     )
 
 
+class ExportReceiptCase(NamedTuple):
+    patches: dict
+    message: str | None
+    reads_committed: bool
+
+
 @pytest.mark.parametrize(
-    ("patches", "message", "reads_committed"),
+    "case",
     [
-        ({}, None, True),
-        ({"receipt": {"record": {"ctl_version": "0.0.0"}}}, "expected SSO 1.4.0 pin", False),
-        ({"record": {"ctl_delivery_commit": "b" * 40}}, "expected SSO 1.4.0 pin", False),
-        ({"receipt": {"public_key_sha256": "2" * 64}}, "trust fingerprint mismatch", False),
-        ({"files": {"dist/ctl-manifest.json": b"changed"}}, "manifest digest differs", True),
-        ({"files": {"dist/ctl-manifest.json.sig": b"x" * 64}}, "signature differs", True),
-        (
+        ExportReceiptCase({}, None, True),
+        ExportReceiptCase(
+            {"receipt": {"record": {"ctl_version": "0.0.0"}}}, "expected SSO 1.4.0 pin", False
+        ),
+        ExportReceiptCase(
+            {"record": {"ctl_delivery_commit": "b" * 40}}, "expected SSO 1.4.0 pin", False
+        ),
+        ExportReceiptCase(
+            {"receipt": {"public_key_sha256": "2" * 64}}, "trust fingerprint mismatch", False
+        ),
+        ExportReceiptCase(
+            {"files": {"dist/ctl-manifest.json": b"changed"}}, "manifest digest differs", True
+        ),
+        ExportReceiptCase(
+            {"files": {"dist/ctl-manifest.json.sig": b"x" * 64}}, "signature differs", True
+        ),
+        ExportReceiptCase(
             {
                 "files": {"dist/ctl-manifest.json.sig": b"short"},
                 "receipt": {"signature_sha256": gate.digest(b"short")},
@@ -178,15 +195,15 @@ def export_receipt_inputs(tmp_path, monkeypatch):
             "signature differs",
             True,
         ),
-        ({"operator": {"bytes": b"changed"}}, "operator bytes differ", True),
-        ({"record": {"sha256": "3" * 64}}, "operator bytes differ", True),
+        ExportReceiptCase({"operator": {"bytes": b"changed"}}, "operator bytes differ", True),
+        ExportReceiptCase({"record": {"sha256": "3" * 64}}, "operator bytes differ", True),
     ],
 )
 def test_export_receipt_validates_exact_committed_delivery_bytes(
-    tmp_path, export_receipt_inputs, patches, message, reads_committed
+    tmp_path, export_receipt_inputs, case
 ):
     trust, reads, documents = export_receipt_inputs
-    for group, update in patches.items():
+    for group, update in case.patches.items():
         documents[group].update(update)
     path = tmp_path / "deploy/ec2"
     (path / "operator").mkdir(parents=True)
@@ -194,9 +211,9 @@ def test_export_receipt_validates_exact_committed_delivery_bytes(
     (path / "operator-provenance.json").write_text(json.dumps(documents["record"]))
     (path / "operator/ssoctl.py").write_bytes(documents["operator"]["bytes"])
 
-    if message is None:
+    if case.message is None:
         assert gate.validate_export(trust, tmp_path) == documents["receipt"]
     else:
-        with pytest.raises(gate.GateError, match=message):
+        with pytest.raises(gate.GateError, match=case.message):
             gate.validate_export(trust, tmp_path)
-    assert reads == (list(documents["files"]) if reads_committed else [])
+    assert reads == (list(documents["files"]) if case.reads_committed else [])

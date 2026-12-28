@@ -1,7 +1,7 @@
 //! Shared client handle and public flow types; implementation is grouped by protocol.
 #[cfg(feature = "axum")]
 use crate::Audience;
-use crate::{SecretString, SsoError, StepUpBinding};
+use crate::{Scope, SecretString, SsoError, StepUpBinding};
 use reqwest::Client;
 use serde::Deserialize;
 use std::{
@@ -51,6 +51,19 @@ pub struct Discovery {
     /// Browser logout URL.
     pub end_session_endpoint: String,
 }
+/// Browser authorization inputs. All fields are validated before discovery
+/// or generating fresh flow credentials.
+pub struct AuthorizationOptions<'a> {
+    /// Exact registered callback.
+    pub redirect_uri: &'a str,
+    /// Requested scope, including openid.
+    pub scopes: &'a Scope,
+    /// Optional provider prompt ("login" or "none").
+    pub prompt: Option<&'a str>,
+    /// Maximum authentication age in seconds, enforced again at token exchange.
+    pub max_age: Option<u64>,
+}
+
 /// Sensitive server-side flow. Consume exactly once and bind to the initiating browser.
 pub struct AuthorizationRequest {
     max_age: Option<u64>,

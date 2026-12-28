@@ -55,30 +55,54 @@ fn validate_client_id(id: &str) -> R<()> {
     Ok(())
 }
 
+// Both endpoint origins have passed the same strict origin/TLS policy before
+// constructing a configuration. The exact issuer claim stays separate.
+struct TrustedOrigins {
+    issuer: Url,
+    transport: Url,
+    local: bool,
+}
+
+impl TrustedOrigins {
+    fn parse(issuer: &str, transport: &str, local: bool) -> R<Self> {
+        Ok(Self {
+            issuer: host_url(issuer, local)?,
+            transport: host_url(transport, local)?,
+            local,
+        })
+    }
+}
+
 impl SsoConfig {
     /// Production configuration. Issuer and audience are never inferred from untrusted input.
     pub fn new(issuer: &str, client_id: &str) -> R<Self> {
-        Self::build(issuer, issuer, client_id, false)
+        Self::build(
+            issuer,
+            client_id,
+            TrustedOrigins::parse(issuer, issuer, false)?,
+        )
     }
     /// Explicit local profile; HTTP is accepted only for loopback. The expected issuer stays pinned.
     pub fn local(issuer: &str, transport: &str, client_id: &str) -> R<Self> {
-        Self::build(issuer, transport, client_id, true)
+        Self::build(
+            issuer,
+            client_id,
+            TrustedOrigins::parse(issuer, transport, true)?,
+        )
     }
-    fn build(issuer: &str, transport: &str, id: &str, local: bool) -> R<Self> {
-        let origin = host_url(issuer, local)?;
-        let transport = host_url(transport, local)?;
+    fn build(issuer: &str, id: &str, origins: TrustedOrigins) -> R<Self> {
         if issuer.len() > 255 {
             return Err(SsoError::Configuration);
         }
         validate_client_id(id)?;
         Ok(Self {
             issuer: issuer.to_owned(),
-            frontend: origin.clone(),
-            origin,
-            transport,
+            frontend: origins.issuer.clone(),
+            origin: origins.issuer,
+            transport: origins.transport,
             client_id: id.into(),
             secret: None,
-            local,
+            local: origins.local,
             ttl: Duration::from_secs(3600),
             stale: Duration::from_secs(300),
             timeout: Duration::from_secs(10),

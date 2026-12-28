@@ -1,6 +1,8 @@
 import os
 import sys
 import uuid
+from collections.abc import Callable
+from typing import NamedTuple
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -172,17 +174,26 @@ async def test_admin_client_secret_shown_once():
     assert rotated_secret.startswith("sec_")
 
 
+class FacadeSignatureCase(NamedTuple):
+    method: Callable
+    required: tuple[str, ...]
+    optional: dict
+    annotations: tuple[str, ...]
+    result: str
+    keyword_only: tuple[str, ...] = ()
+
+
 @pytest.mark.parametrize(
-    ("method", "required", "optional", "annotations", "result"),
+    "case",
     [
-        (
+        FacadeSignatureCase(
             AdminService.create_user,
             ("db", "username", "email", "password"),
             {"roles": None, "is_superuser": False, "admin_user_id": None},
             ("AsyncSession", "str", "str", "str", "list[str] | None", "bool", "uuid.UUID | None"),
             "User",
         ),
-        (
+        FacadeSignatureCase(
             AdminService.create_client,
             ("db", "client_name", "client_type", "redirect_uris"),
             {
@@ -207,24 +218,62 @@ async def test_admin_client_secret_shown_once():
             ),
             "tuple[OIDCClient, str | None]",
         ),
+        FacadeSignatureCase(
+            AdminService.update_user,
+            ("db", "user_id", "current_admin"),
+            {
+                "email": None,
+                "is_active": None,
+                "is_superuser": None,
+                "roles": None,
+                "new_password": None,
+            },
+            (
+                "AsyncSession",
+                "uuid.UUID",
+                "User",
+                "str | None",
+                "bool | None",
+                "bool | None",
+                "list[str] | None",
+                "str | None",
+            ),
+            "User",
+        ),
+        FacadeSignatureCase(
+            AdminService.update_client_redirect_uris,
+            ("db", "client_id", "redirect_uris"),
+            {"confirm_removed_redirect_uris": None, "admin_user_id": None},
+            ("AsyncSession", "str", "list[str]", "list[str] | None", "uuid.UUID | None"),
+            "OIDCClient",
+            keyword_only=("confirm_removed_redirect_uris", "admin_user_id"),
+        ),
     ],
 )
-def test_admin_registration_public_signatures_match_historical_facade(
-    method, required, optional, annotations, result
-):
+def test_admin_facade_signatures_preserve_public_contract(case):
     import inspect
 
-    signature = inspect.signature(method)
-    assert tuple(signature.parameters) == (*required, *optional)
-    assert tuple(param.annotation for param in signature.parameters.values()) == annotations
+    signature = inspect.signature(case.method)
+    assert tuple(signature.parameters) == (*case.required, *case.optional)
+    assert tuple(param.annotation for param in signature.parameters.values()) == case.annotations
+    assert (
+        tuple(
+            name
+            for name, param in signature.parameters.items()
+            if param.kind == inspect.Parameter.KEYWORD_ONLY
+        )
+        == case.keyword_only
+    )
     assert all(
-        param.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+        param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
         for param in signature.parameters.values()
     )
-    assert all(signature.parameters[name].default is inspect.Parameter.empty for name in required)
-    assert {name: signature.parameters[name].default for name in optional} == optional
-    assert signature.return_annotation == result
-    assert inspect.iscoroutinefunction(method)
+    assert all(
+        signature.parameters[name].default is inspect.Parameter.empty for name in case.required
+    )
+    assert {name: signature.parameters[name].default for name in case.optional} == case.optional
+    assert signature.return_annotation == case.result
+    assert inspect.iscoroutinefunction(case.method)
 
 
 @pytest.mark.asyncio
@@ -286,3 +335,51 @@ async def test_client_registration_facade_preserves_positional_arguments(monkeyp
     assert registration.allowed_scopes == ("openid",)
     assert registration.step_up.assurance_levels == ("reauth_mfa",)
     assert registration.step_up.actions == ("settings_change",)
+
+
+@pytest.mark.asyncio
+async def test_user_update_facade_retains_none_and_empty_roles_distinction(monkeypatch):
+    from app.services.admin_user_service import AdminUserService
+
+    change = AsyncMock(return_value=MagicMock(spec=User))
+    monkeypatch.setattr(AdminUserService, "update", change)
+    db, admin, user_id = AsyncMock(spec=AsyncSession), MagicMock(spec=User), uuid.uuid4()
+    await AdminService.update_user(db, user_id, admin)
+    assert change.await_args.args[2].access.roles is None
+
+    roles = []
+    password = uuid.uuid4().hex + "!Aa1"
+    result = await AdminService.update_user(
+        db, user_id, admin, "new@example.test", False, False, roles, password
+    )
+    assert result is change.return_value
+    observed_db, observed_admin, update = change.await_args.args
+    assert observed_db is db and observed_admin is admin
+    assert update.user_id == user_id and update.email == "new@example.test"
+    assert update.access.roles == ()
+    assert update.access.is_active is False and update.access.is_superuser is False
+    assert update.new_password == password and password not in repr(update)
+    roles.append("admin")
+    assert update.access.roles == ()
+
+
+@pytest.mark.asyncio
+async def test_client_redirect_update_facade_freezes_both_exact_uri_lists(monkeypatch):
+    from app.services.admin_client_service import AdminClientService
+
+    change = AsyncMock(return_value=MagicMock(spec=OIDCClient))
+    monkeypatch.setattr(AdminClientService, "update_redirects", change)
+    db, actor = AsyncMock(spec=AsyncSession), uuid.uuid4()
+    target = ["https://rp.example.test/new"]
+    removed = ["https://rp.example.test/old"]
+    result = await AdminService.update_client_redirect_uris(
+        db, "client_id", target, confirm_removed_redirect_uris=removed, admin_user_id=actor
+    )
+    assert result is change.return_value
+    observed_db, update = change.await_args.args
+    assert observed_db is db
+    target.clear()
+    removed.clear()
+    assert update.client_id == "client_id" and update.admin_user_id == actor
+    assert update.redirect_uris == ("https://rp.example.test/new",)
+    assert update.confirmed_removals == ("https://rp.example.test/old",)

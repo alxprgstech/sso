@@ -1,6 +1,6 @@
 //! Browser authorization, PKCE, RP-owned flow restoration, token exchange and UserInfo.
 use super::config::parse;
-use super::{AuthorizationRequest, R, SsoClient, SsoConfig, UserInfo};
+use super::{AuthorizationOptions, AuthorizationRequest, R, SsoClient, SsoConfig, UserInfo};
 use crate::{Audience, Scope, SecretString, SsoError, TokenSet, verify};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use rand::{RngCore, rngs::OsRng};
@@ -56,11 +56,18 @@ impl SsoClient {
         redirect_uri: &str,
         scopes: &Scope,
     ) -> R<AuthorizationRequest> {
-        self.start_authorization_with_options(redirect_uri, scopes, None, None)
-            .await
+        self.begin_authorization(AuthorizationOptions {
+            redirect_uri,
+            scopes,
+            prompt: None,
+            max_age: None,
+        })
+        .await
     }
     /// Begin a flow with optional prompt ("login" or "none") and maximum
     /// authentication age. The same max_age is enforced when exchanging the code.
+    /// This convenience entry point remains available for existing clients; new
+    /// code may use the grouped [AuthorizationOptions] with [Self::begin_authorization].
     pub async fn start_authorization_with_options(
         &self,
         redirect_uri: &str,
@@ -68,6 +75,26 @@ impl SsoClient {
         prompt: Option<&str>,
         max_age: Option<u64>,
     ) -> R<AuthorizationRequest> {
+        self.begin_authorization(AuthorizationOptions {
+            redirect_uri,
+            scopes,
+            prompt,
+            max_age,
+        })
+        .await
+    }
+
+    /// Begin a fresh PKCE authorization flow with grouped browser inputs.
+    pub async fn begin_authorization(
+        &self,
+        options: AuthorizationOptions<'_>,
+    ) -> R<AuthorizationRequest> {
+        let AuthorizationOptions {
+            redirect_uri,
+            scopes,
+            prompt,
+            max_age,
+        } = options;
         if prompt.is_some_and(|p| !matches!(p, "login" | "none")) {
             return Err(SsoError::Configuration);
         }

@@ -26,6 +26,8 @@ async fn begin() -> Result<(), SsoError> {
 }
 ```
 
+Для нового кода с optional prompt/max_age используйте типизированный AuthorizationOptions и begin_authorization. Ранее опубликованные start_authorization и start_authorization_with_options сохраняют прежние аргументы и поведение: они делегируют той же проверке PKCE, state, nonce, redirect и max_age. Это дополнение, а не несовместимая миграция.
+
 **Доверительные границы.** Issuer задаётся буквально и независимо от адреса
 транспорта; строгий профиль разрешает HTTPS. Только явно заданный `local`
 разрешает HTTP на loopback. Никаких отключений проверки TLS, системных proxy,

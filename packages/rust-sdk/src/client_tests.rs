@@ -282,6 +282,48 @@ async fn authenticated_record_preserves_freshness_policy() {
         .unwrap();
     assert_eq!(restored.max_age(), Some(0));
 }
+#[tokio::test]
+async fn grouped_authorization_options_preserve_legacy_contract() {
+    let mock = Mock::new().await;
+    let client = mock.client();
+    let scopes = Scope::parse("openid profile").unwrap();
+    let redirect_uri = "https://rp.example.test/callback";
+    let legacy = client
+        .start_authorization_with_options(redirect_uri, &scopes, Some("login"), Some(0))
+        .await
+        .unwrap();
+    let grouped = client
+        .begin_authorization(AuthorizationOptions {
+            redirect_uri,
+            scopes: &scopes,
+            prompt: Some("login"),
+            max_age: Some(0),
+        })
+        .await
+        .unwrap();
+    assert_eq!(legacy.max_age(), grouped.max_age());
+    let stable_pairs = |flow: &AuthorizationRequest| {
+        Url::parse(flow.url.expose())
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .filter(|(name, _)| !matches!(name.as_str(), "state" | "nonce" | "code_challenge"))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(stable_pairs(&legacy), stable_pairs(&grouped));
+    assert_ne!(legacy.state.expose(), grouped.state.expose());
+    assert!(matches!(
+        client
+            .begin_authorization(AuthorizationOptions {
+                redirect_uri,
+                scopes: &scopes,
+                prompt: Some("invalid"),
+                max_age: None,
+            })
+            .await,
+        Err(SsoError::Configuration)
+    ));
+}
 // Interoperability fixture only. OpenSSL creates a fresh throwaway key in memory;
 // no private key, signed bearer, or response from this test is persisted or logged.
 fn ephemeral_rsa() -> (jsonwebtoken::EncodingKey, Value) {

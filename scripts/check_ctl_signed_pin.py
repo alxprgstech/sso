@@ -91,28 +91,40 @@ class TrustedInput:
             raise GateError("CTL working file differs from its reviewed commit")
         return data
 
-    def require_main(self) -> None:
-        if not SHA.fullmatch(self.expected_main) or not DIGEST.fullmatch(self.fingerprint):
-            raise GateError("Full owner-confirmed main SHA and DER SHA-256 are required")
+    def _require_repository_branch(self) -> None:
         if self.text("remote", "get-url", "origin") not in ORIGINS:
             raise GateError("Not the trusted CTL repository")
         if self.text("symbolic-ref", "--short", "HEAD") != "main":
             raise GateError("CTL checkout must be on main")
+
+    def _require_main_revision(self) -> None:
         if self.text("rev-parse", "HEAD") != self.expected_main:
             raise GateError("CTL HEAD differs from owner-confirmed main")
         if self.text("rev-parse", "refs/remotes/origin/main") != self.expected_main:
             raise GateError("CTL origin/main differs from owner-confirmed main")
+
+    def _require_clean_exporter(self) -> None:
         # Do not execute an exporter from a checkout carrying untracked or
         # ignored Python modules, bytecode, or a shadowed build dependency.
         if self.text("status", "--porcelain", "--untracked-files=all", "--ignored"):
             raise GateError("CTL checkout must be clean, including ignored and untracked files")
         self.committed("scripts/release-candidate.py")
+
+    def _require_public_key(self) -> None:
         if self.public_key.is_symlink() or not self.public_key.is_file():
             raise GateError("Independent DER public-key file is required")
         with self.public_key.open("rb") as stream:
             key = stream.read(45)
         if len(key) != 44 or digest(key) != self.fingerprint:
             raise GateError("Independent DER public-key fingerprint mismatch")
+
+    def require_main(self) -> None:
+        if not SHA.fullmatch(self.expected_main) or not DIGEST.fullmatch(self.fingerprint):
+            raise GateError("Full owner-confirmed main SHA and DER SHA-256 are required")
+        self._require_repository_branch()
+        self._require_main_revision()
+        self._require_clean_exporter()
+        self._require_public_key()
 
 
 def _read_export_documents(output: Path) -> tuple[dict, dict]:

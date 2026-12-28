@@ -34,7 +34,7 @@ class UserRegistration:
 
 
 @dataclass(frozen=True, slots=True)
-class _AdminAccessChange:
+class UserAccessChange:
     """One immutable access transition for both invariant check and application.
 
     None means unchanged; an empty role tuple explicitly removes every role.
@@ -55,7 +55,17 @@ class _AdminAccessChange:
         )
 
 
-async def _protect_last_admin(db: AsyncSession, user: User, change: _AdminAccessChange) -> None:
+@dataclass(frozen=True, slots=True)
+class UserUpdate:
+    """Immutable target and update intent, shared across every awaited mutation."""
+
+    user_id: uuid.UUID
+    email: str | None
+    access: UserAccessChange
+    new_password: str | None = field(repr=False)
+
+
+async def _protect_last_admin(db: AsyncSession, user: User, change: UserAccessChange) -> None:
     is_admin_now = user.is_superuser or any(role.name == ROLE_ADMIN for role in user.roles)
     if is_admin_now and change.may_remove_admin:
         await ensure_not_last_admin(db, user.id)
@@ -311,31 +321,18 @@ class AdminUserService:
         return await AdminUserService.get_user_by_id(db, user.id)  # type: ignore
 
     @staticmethod
-    async def update_user(
-        db: AsyncSession,
-        user_id: uuid.UUID,
-        current_admin: User,
-        email: str | None = None,
-        is_active: bool | None = None,
-        is_superuser: bool | None = None,
-        roles: list[str] | None = None,
-        new_password: str | None = None,
-    ) -> User:
+    async def update(db: AsyncSession, current_admin: User, update: UserUpdate) -> User:
         await lock_admin_invariant(db)
-        user = await AdminUserService.get_user_by_id(db, user_id, lock=True)
+        user = await AdminUserService.get_user_by_id(db, update.user_id, lock=True)
         if not user:
             raise AuthorizationException("Пользователь не найден")
 
-        change = _AdminAccessChange(
-            is_active=is_active,
-            is_superuser=is_superuser,
-            roles=None if roles is None else tuple(roles),
-        )
+        change = update.access
         await _protect_last_admin(db, user, change)
 
         # Apply each requested modification in order; one final revocation
         # and commit cover every successful change and its audit evidence.
-        must_revoke_sessions = await _change_email(db, user, current_admin, email)
+        must_revoke_sessions = await _change_email(db, user, current_admin, update.email)
 
         if change.is_active is not None and change.is_active != user.is_active:
             user.is_active = change.is_active
@@ -360,7 +357,7 @@ class AdminUserService:
             )
 
         must_revoke_sessions |= await _replace_roles(db, user, current_admin, change.roles)
-        must_revoke_sessions |= await _reset_password(db, user, current_admin, new_password)
+        must_revoke_sessions |= await _reset_password(db, user, current_admin, update.new_password)
 
         if must_revoke_sessions:
             await invalidate_security_state(db, user)

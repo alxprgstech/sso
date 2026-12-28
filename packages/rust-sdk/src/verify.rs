@@ -116,10 +116,18 @@ pub(crate) fn kid(token: &SecretString) -> Result<String, SsoError> {
         return Err(SsoError::InvalidToken);
     }
     let header = decode_header(t).map_err(|_| SsoError::InvalidToken)?;
-    if header.alg != Algorithm::RS256
-        || header.jwk.is_some()
-        || header.jku.is_some()
-        || header.x5u.is_some()
+    if header.alg != Algorithm::RS256 {
+        return Err(SsoError::InvalidToken);
+    }
+    // Reject typed remote/embedded key hints before examining the raw header
+    // for forbidden extensions, including keys advertised with a null value.
+    if [
+        header.jwk.is_some(),
+        header.jku.is_some(),
+        header.x5u.is_some(),
+    ]
+    .into_iter()
+    .any(|present| present)
     {
         return Err(SsoError::InvalidToken);
     }

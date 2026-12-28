@@ -227,8 +227,7 @@ impl StepUpRequest {
 }
 fn stored_step_up_record(
     record: &SecretString,
-    issuer: &str,
-    client_id: &str,
+    cfg: &SsoConfig,
     expected_subject: &str,
 ) -> R<Value> {
     let fail = SsoError::StepUpBinding;
@@ -236,10 +235,18 @@ fn stored_step_up_record(
         return Err(fail);
     }
     let v: Value = serde_json::from_str(record.expose()).map_err(|_| fail)?;
-    if v["v"] != 1
-        || v["issuer"] != issuer
-        || v["client_id"] != client_id
-        || v["subject"] != expected_subject
+    if v["v"] != 1 {
+        return Err(fail);
+    }
+    // Every RP-owned identity binding must match before expiry or locator checks.
+    let identity = [
+        ("issuer", cfg.issuer.as_str()),
+        ("client_id", cfg.client_id.as_str()),
+        ("subject", expected_subject),
+    ];
+    if !identity
+        .iter()
+        .all(|(field, expected)| v[*field] == *expected)
     {
         return Err(fail);
     }
@@ -309,12 +316,7 @@ impl SsoClient {
         record: &SecretString,
         expected_subject: &str,
     ) -> R<StepUpRequest> {
-        let v = stored_step_up_record(
-            record,
-            &self.cfg().issuer,
-            &self.cfg().client_id,
-            expected_subject,
-        )?;
+        let v = stored_step_up_record(record, self.cfg(), expected_subject)?;
         let expires_at = stored_step_up_expiry(&v)?;
         let url = stored_step_up_url(&v, &self.cfg().frontend)?;
         let f = self.restore_authorization(
@@ -344,14 +346,28 @@ mod challenge_tests {
     #[test]
     fn protected_restore_rejects_wrong_context_before_expiry_or_locator() {
         let frontend = Url::parse("https://issuer.example.test/").unwrap();
-        let data = json!({"v":1,"issuer":"issuer","client_id":"rp","subject":"subject","exp":0,
+        let cfg = SsoConfig::new("https://issuer.example.test", "rp").unwrap();
+        let data = json!({"v":1,"issuer":"https://issuer.example.test","client_id":"rp","subject":"subject","exp":0,
             "url":"https://issuer.example.test/step-up/token"});
         let record: SecretString = data.to_string().into();
         assert_eq!(
-            stored_step_up_record(&record, "issuer", "rp", "wrong"),
+            stored_step_up_record(&record, &cfg, "wrong"),
             Err(SsoError::StepUpBinding)
         );
-        let v = stored_step_up_record(&record, "issuer", "rp", "subject").unwrap();
+        let v = stored_step_up_record(&record, &cfg, "subject").unwrap();
+        for (field, value) in [
+            ("v", json!(2)),
+            ("issuer", json!("https://other.example.test")),
+            ("client_id", json!("other")),
+            ("subject", json!(null)),
+        ] {
+            let mut bad = data.clone();
+            bad[field] = value;
+            assert_eq!(
+                stored_step_up_record(&bad.to_string().into(), &cfg, "subject"),
+                Err(SsoError::StepUpBinding)
+            );
+        }
         assert_eq!(stored_step_up_expiry(&v), Err(SsoError::StepUpExpired));
         assert!(stored_step_up_url(&v, &frontend).is_ok());
         for url in [

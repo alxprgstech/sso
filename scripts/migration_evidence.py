@@ -73,14 +73,23 @@ def _valid_revision(value):
     return isinstance(value, str) and REV.fullmatch(value) is not None
 
 
-def _revision_pair(declarations):
-    rev, parent = declarations["revision"], declarations["down_revision"]
-    if not _valid_revision(rev):
+def _required_revision(value):
+    if not _valid_revision(value):
         raise ValueError("unqualified revision graph")
-    if parent is not None and not _valid_revision(parent):
-        raise ValueError("unqualified revision graph")
+    return value
+
+
+def _require_linear_metadata(declarations):
     if any(declarations.get(k) not in (None, (), []) for k in ("depends_on", "branch_labels")):
         raise ValueError("unqualified revision graph")
+
+
+def _revision_pair(declarations):
+    rev, parent = declarations["revision"], declarations["down_revision"]
+    rev = _required_revision(rev)
+    if parent is not None:
+        parent = _required_revision(parent)
+    _require_linear_metadata(declarations)
     return rev, parent
 
 

@@ -40,7 +40,7 @@ def _validate_exact_redirect(uri: str, *, local: bool) -> None:
     _validate_redirect_target(uri, local=local)
 
 
-def _validated_redirect_uris(redirect_uris: list[str]) -> tuple[list[str], set[str]]:
+def _validated_redirect_uris(redirect_uris: Sequence[str]) -> tuple[list[str], set[str]]:
     local = _local_redirects_allowed()
     cleaned: list[str] = []
     seen: set[str] = set()
@@ -115,7 +115,7 @@ async def _remove_confirmed_redirects(
     db: AsyncSession,
     client: OIDCClient,
     removed: list[str],
-    confirm_removed_redirect_uris: list[str] | None,
+    confirm_removed_redirect_uris: Sequence[str] | None,
 ) -> None:
     if not removed:
         return
@@ -151,6 +151,16 @@ class ClientRegistration:
     admin_user_id: uuid.UUID | None
     allowed_scopes: tuple[str, ...] | None
     step_up: RegistrationStepUp
+
+
+@dataclass(frozen=True, slots=True)
+class ClientRedirectUpdate:
+    """Exact requested allowlist and explicit removal confirmation."""
+
+    client_id: str
+    redirect_uris: tuple[str, ...]
+    confirmed_removals: tuple[str, ...] | None
+    admin_user_id: uuid.UUID | None
 
 
 class AdminClientService:
@@ -223,26 +233,19 @@ class AdminClientService:
         return loaded_client, raw_secret
 
     @staticmethod
-    async def update_client_redirect_uris(
-        db: AsyncSession,
-        client_id: str,
-        redirect_uris: list[str],
-        *,
-        confirm_removed_redirect_uris: list[str] | None = None,
-        admin_user_id: uuid.UUID | None = None,
-    ) -> OIDCClient:
+    async def update_redirects(db: AsyncSession, update: ClientRedirectUpdate) -> OIDCClient:
         """Replace a client's exact redirect URI allowlist with audit evidence.
 
         Existing URIs may only be removed when the caller explicitly confirms
         the exact set being removed. Every URI is validated with the same exact
         transport rules as client registration and no wildcard is allowed.
         """
-        cleaned, seen = _validated_redirect_uris(redirect_uris)
+        cleaned, seen = _validated_redirect_uris(update.redirect_uris)
 
         client = await db.scalar(
             select(OIDCClient)
             .options(selectinload(OIDCClient.redirect_uris))
-            .where(OIDCClient.client_id == client_id)
+            .where(OIDCClient.client_id == update.client_id)
             .with_for_update()
         )
         if client is None:
@@ -251,16 +254,16 @@ class AdminClientService:
         existing = {entry.uri for entry in client.redirect_uris}
         removed = sorted(existing - seen)
         added = [uri for uri in cleaned if uri not in existing]
-        await _remove_confirmed_redirects(db, client, removed, confirm_removed_redirect_uris)
+        await _remove_confirmed_redirects(db, client, removed, update.confirmed_removals)
         for uri in added:
             db.add(OIDCRedirectUri(client_id=client.id, uri=uri))
         await db.flush()
         await AuditService.log_event(
             db,
             event_type="oidc_client_redirects_updated",
-            user_id=admin_user_id,
+            user_id=update.admin_user_id,
             details={
-                "client_id": client_id,
+                "client_id": update.client_id,
                 "added_count": len(added),
                 "removed_count": len(removed),
             },
