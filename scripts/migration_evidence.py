@@ -66,6 +66,90 @@ def _literal_edge(blob: bytes):
     return rev, parent
 
 
+def _source_inventory(root: Path, commit: str, prefix: str, ini_path: str):
+    """Check Git modes, object sizes and cumulative inventory before reading blobs."""
+    total = 0
+    data = _git(root, "ls-tree", "-r", "-l", "-z", commit, "--", prefix, ini_path)
+    entries = []
+    for entry in data.rstrip(b"\0").split(b"\0"):
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, oid, size = meta.split()
+        name = name.decode("utf-8")
+        if (
+            mode not in (b"100644", b"100755")
+            or kind != b"blob"
+            or not HEX.fullmatch(oid.decode())
+            or int(size) > 2 * 1024**2
+            or len(entries) >= 1024
+        ):
+            return None
+        total += int(size)
+        if total > 32 * 1024**2:
+            return None
+        entries.append((name, oid.decode(), int(size)))
+    return entries
+
+
+def _revision_row(name: str, raw: bytes):
+    if name.endswith("/__init__.py") and not ast.parse(raw).body:
+        return None
+    rev, parent = _literal_edge(raw)
+    return {
+        "revision": rev,
+        "parent": parent,
+        "path": name,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
+def _read_sources(root: Path, app: str, prefix: str, ini_path: str, entries):
+    published = hashlib.sha256()
+    rows = []
+    ini = None
+    # pathlib.Path ordering used by both transport publishers compares path components.
+    for name, oid, size in sorted(entries, key=lambda row: tuple(row[0].split("/"))):
+        raw = _git(root, "cat-file", "blob", oid)
+        if len(raw) != size:
+            raise ValueError("incomplete Git object")
+        if name == ini_path:
+            ini = raw
+            continue
+        if not name.startswith(prefix + "/"):
+            raise ValueError("unexpected migration source path")
+        if name.endswith(".py"):
+            published.update(name.encode() + (b"\0" if app == "mp" else b"") + raw)
+        if name.startswith(prefix + "/versions/") and name.endswith(".py"):
+            try:
+                row = _revision_row(name, raw)
+            except (ValueError, KeyError, TypeError, SyntaxError, RecursionError):
+                return None
+            if row is not None:
+                rows.append(row)
+    if ini is None:
+        raise ValueError("alembic.ini missing")
+    if app == "mp":
+        published.update(ini)
+    return rows, ini, published.hexdigest()
+
+
+def _source_tree_digest(entries, ini_path: str) -> str:
+    complete = hashlib.sha256()
+    for name, oid, _size in sorted(entries):
+        if name != ini_path:
+            complete.update(name.encode() + b"\0" + oid.encode() + b"\0")
+    return complete.hexdigest()
+
+
+def _linear_history(rows, head: str) -> bool:
+    parents = {r["revision"]: r["parent"] for r in rows}
+    seen = set()
+    current = head
+    while current is not None and current in parents and current not in seen:
+        seen.add(current)
+        current = parents[current]
+    return bool(rows) and current is None and len(seen) == len(rows)
+
+
 def evidence(
     root: Path, app: str, commit: str, head: str, image: str, transport_digest: str
 ) -> dict:
@@ -93,81 +177,21 @@ def evidence(
         "image_config": image,
         "migrations": transport_digest,
     }
-    complete = hashlib.sha256()
-    published = hashlib.sha256()
-    rows = []
-    ini = None
-    total = 0
-    data = _git(root, "ls-tree", "-r", "-l", "-z", commit, "--", prefix, ini_path)
-    entries = []
-    for entry in data.rstrip(b"\0").split(b"\0"):
-        meta, name = entry.split(b"\t", 1)
-        mode, kind, oid, size = meta.split()
-        name = name.decode("utf-8")
-        if (
-            mode not in (b"100644", b"100755")
-            or kind != b"blob"
-            or not HEX.fullmatch(oid.decode())
-            or int(size) > 2 * 1024**2
-            or len(entries) >= 1024
-        ):
-            return {**common, "state": "not-qualified", "reason": "unsupported-source-inventory"}
-        total += int(size)
-        if total > 32 * 1024**2:
-            return {**common, "state": "not-qualified", "reason": "unsupported-source-inventory"}
-        entries.append((name, oid.decode(), int(size)))
-    # pathlib.Path ordering used by both transport publishers compares path components.
-    for name, oid, size in sorted(entries, key=lambda row: tuple(row[0].split("/"))):
-        raw = _git(root, "cat-file", "blob", oid)
-        if len(raw) != size:
-            raise ValueError("incomplete Git object")
-        if name == ini_path:
-            ini = raw
-            continue
-        if not name.startswith(prefix + "/"):
-            raise ValueError("unexpected migration source path")
-        if name.endswith(".py"):
-            published.update(name.encode() + (b"\0" if app == "mp" else b"") + raw)
-        if name.startswith(prefix + "/versions/") and name.endswith(".py"):
-            try:
-                if name.endswith("/__init__.py") and not ast.parse(raw).body:
-                    continue
-                rev, parent = _literal_edge(raw)
-            except (ValueError, KeyError, TypeError, SyntaxError, RecursionError):
-                return {
-                    **common,
-                    "state": "not-qualified",
-                    "reason": "unsupported-revision-metadata",
-                }
-            rows.append(
-                {
-                    "revision": rev,
-                    "parent": parent,
-                    "path": name,
-                    "sha256": hashlib.sha256(raw).hexdigest(),
-                }
-            )
-    if ini is None:
-        raise ValueError("alembic.ini missing")
-    if app == "mp":
-        published.update(ini)
-    if published.hexdigest() != transport_digest:
+    entries = _source_inventory(root, commit, prefix, ini_path)
+    if entries is None:
+        return {**common, "state": "not-qualified", "reason": "unsupported-source-inventory"}
+    sources = _read_sources(root, app, prefix, ini_path, entries)
+    if sources is None:
+        return {**common, "state": "not-qualified", "reason": "unsupported-revision-metadata"}
+    rows, ini, published_digest = sources
+    if published_digest != transport_digest:
         raise ValueError("published migration digest is not the committed source")
-    for name, oid, _size in sorted(entries):
-        if name != ini_path:
-            complete.update(name.encode() + b"\0" + oid.encode() + b"\0")
-    parents = {r["revision"]: r["parent"] for r in rows}
-    seen = set()
-    current = head
-    while current is not None and current in parents and current not in seen:
-        seen.add(current)
-        current = parents[current]
-    if not rows or current is not None or len(seen) != len(rows):
+    if not _linear_history(rows, head):
         return {**common, "state": "not-qualified", "reason": "nonlinear-or-incomplete-graph"}
     return {
         **common,
         "state": "source-described",
-        "source_tree_digest": complete.hexdigest(),
+        "source_tree_digest": _source_tree_digest(entries, ini_path),
         "ini_sha256": hashlib.sha256(ini).hexdigest(),
         "graph": sorted(rows, key=lambda r: r["revision"]),
         "execution_profile": {

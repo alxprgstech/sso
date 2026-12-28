@@ -35,47 +35,80 @@ impl SsoClient {
             return key;
         }
         let was_warm = self.0.cache.read().await.updated.is_some();
-        let fetched = async {
-            let d = self.discovery().await?;
-            let url = self.back(&d.jwks_uri)?;
-            let (status, b) = self.request(self.0.http.get(url)).await?;
-            if status != 200 {
-                return Err(SsoError::JwksUnavailable);
-            }
-            verify::keys(&b)
-        }
-        .await;
+        let fetched = self.fetch_keys().await;
         let mut c = self.0.cache.write().await;
         c.last_try = Some(Instant::now());
+        Self::apply_key_refresh(
+            &mut c,
+            kid,
+            fetched,
+            was_warm,
+            self.cfg().ttl + self.cfg().stale,
+        )
+    }
+
+    async fn fetch_keys(&self) -> R<verify::Keys> {
+        let d = self.discovery().await?;
+        let url = self.back(&d.jwks_uri)?;
+        let (status, b) = self.request(self.0.http.get(url)).await?;
+        if status != 200 {
+            return Err(SsoError::JwksUnavailable);
+        }
+        verify::keys(&b)
+    }
+
+    // Only the single-flight caller holding the write guard can install the
+    // newly fetched set or retain a trusted key during a transport outage.
+    fn apply_key_refresh(
+        c: &mut Cache,
+        kid: &str,
+        fetched: R<verify::Keys>,
+        was_warm: bool,
+        stale_limit: Duration,
+    ) -> R<Arc<DecodingKey>> {
         match fetched {
-            Ok(keys) => {
-                let hit = keys.get(kid).cloned();
-                c.keys = keys;
-                c.updated = Some(Instant::now());
-                c.failed = None;
-                // Permit one immediate refresh after a *successful cold hit*, to handle key rotation.
-                if !was_warm && hit.is_some() {
-                    c.last_try = None
-                }
-                hit.ok_or(SsoError::InvalidToken)
-            }
-            Err(err) => {
-                c.failed = Some(err);
-                if err == SsoError::Network
-                    && c.updated
-                        .is_some_and(|t| t.elapsed() < self.cfg().ttl + self.cfg().stale)
-                    && let Some(k) = c.keys.get(kid)
-                {
-                    return Ok(k.clone());
-                }
-                if err != SsoError::Network {
-                    c.keys.clear();
-                    c.updated = None
-                }
-                Err(SsoError::JwksUnavailable)
-            }
+            Ok(keys) => Self::install_keys(c, kid, keys, was_warm),
+            Err(err) => Self::failed_refresh(c, kid, err, stale_limit),
         }
     }
+
+    fn install_keys(
+        c: &mut Cache,
+        kid: &str,
+        keys: verify::Keys,
+        was_warm: bool,
+    ) -> R<Arc<DecodingKey>> {
+        let hit = keys.get(kid).cloned();
+        c.keys = keys;
+        c.updated = Some(Instant::now());
+        c.failed = None;
+        // Permit one immediate refresh after a *successful cold hit*, to handle key rotation.
+        if !was_warm && hit.is_some() {
+            c.last_try = None
+        }
+        hit.ok_or(SsoError::InvalidToken)
+    }
+
+    fn failed_refresh(
+        c: &mut Cache,
+        kid: &str,
+        err: SsoError,
+        stale_limit: Duration,
+    ) -> R<Arc<DecodingKey>> {
+        c.failed = Some(err);
+        if err == SsoError::Network
+            && c.updated.is_some_and(|t| t.elapsed() < stale_limit)
+            && let Some(k) = c.keys.get(kid)
+        {
+            return Ok(k.clone());
+        }
+        if err != SsoError::Network {
+            c.keys.clear();
+            c.updated = None
+        }
+        Err(SsoError::JwksUnavailable)
+    }
+
     async fn signed(
         &self,
         t: &SecretString,

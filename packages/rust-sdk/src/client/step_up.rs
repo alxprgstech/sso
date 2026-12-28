@@ -1,5 +1,81 @@
 //! Hosted challenge lifecycle and RP-owned storage.
 use super::*;
+fn valid_step_up_description(description: &str) -> bool {
+    !description.is_empty()
+        && description.chars().count() <= 280
+        && description.trim() == description
+        && !description
+            .chars()
+            .any(|c| c.is_control() || c == '<' || c == '>')
+}
+
+// Validate the RP-owned challenge before generating or transmitting any
+// request credentials. UUID canonicalization remains part of this boundary.
+fn validated_step_up_subject(challenge: &StepUpAction<'_>) -> R<String> {
+    let subject = uuid::Uuid::parse_str(challenge.subject)
+        .map_err(|_| SsoError::Configuration)?
+        .to_string();
+    if !verify::valid_action(challenge.action)
+        || !verify::valid_digest(challenge.payload_hash)
+        || !matches!(
+            challenge.assurance,
+            "reauth_basic" | "reauth_mfa" | "reauth_strict" | "reauth_password_mfa"
+        )
+        || !valid_step_up_description(challenge.description)
+        || !(30..=300).contains(&challenge.ttl_seconds)
+    {
+        return Err(SsoError::Configuration);
+    }
+    Ok(subject)
+}
+
+fn step_up_request_token(v: &Value) -> R<&str> {
+    v["request_token"]
+        .as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 256
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+        })
+        .ok_or(SsoError::Protocol)
+}
+
+// A syntactically valid provider response must still be bound to the exact
+// initiating action and trusted browser origin before its URL may escape.
+fn bound_step_up_url(v: &Value, frontend: &Url, challenge: &StepUpAction<'_>) -> R<Url> {
+    let request_token = step_up_request_token(v)?;
+    let url = parse(v["authorization_url"].as_str().ok_or(SsoError::Protocol)?)
+        .map_err(|_| SsoError::Protocol)?;
+    if url.origin() != frontend.origin()
+        || url.path() != format!("/step-up/{request_token}")
+        || url.query().is_some()
+        || v["action"] != challenge.action
+        || v["payload_hash"] != challenge.payload_hash
+        || v["assurance"] != challenge.assurance
+    {
+        return Err(SsoError::StepUpBinding);
+    }
+    Ok(url)
+}
+
+fn step_up_expiry(v: &Value, ttl_seconds: u16) -> R<u64> {
+    let expires_at = time::OffsetDateTime::parse(
+        v["expires_at"].as_str().ok_or(SsoError::Protocol)?,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .map_err(|_| SsoError::Protocol)?
+    .unix_timestamp();
+    let now = verify::now()?;
+    let expires_at = u64::try_from(expires_at)
+        .map_err(|_| SsoError::StepUpExpired)?
+        .min(now + u64::from(ttl_seconds));
+    if expires_at <= now {
+        return Err(SsoError::StepUpExpired);
+    }
+    Ok(expires_at)
+}
+
 impl SsoClient {
     async fn step_post(&self, path: &str, data: Value) -> R<Value> {
         let secret = self.cfg().secret.as_ref().ok_or(SsoError::Configuration)?;
@@ -36,83 +112,42 @@ impl SsoClient {
         })
     }
     /// Create an external, hosted, one-time action challenge for a confidential RP.
-    pub async fn create_step_up(&self, action: StepUpAction<'_>) -> R<StepUpRequest> {
-        let StepUpAction {
-            subject,
-            action,
-            payload_hash,
-            assurance,
-            description,
-            redirect_uri,
-            ttl_seconds,
-        } = action;
-        self.redirect(redirect_uri)?;
-        let subject = uuid::Uuid::parse_str(subject)
-            .map_err(|_| SsoError::Configuration)?
-            .to_string();
-        if !verify::valid_action(action)
-            || !verify::valid_digest(payload_hash)
-            || !matches!(
-                assurance,
-                "reauth_basic" | "reauth_mfa" | "reauth_strict" | "reauth_password_mfa"
-            )
-            || description.is_empty()
-            || description.chars().count() > 280
-            || description.trim() != description
-            || description
-                .chars()
-                .any(|c| c.is_control() || c == '<' || c == '>')
-            || !(30..=300).contains(&ttl_seconds)
-        {
-            return Err(SsoError::Configuration);
-        }
+    pub async fn create_step_up(&self, challenge: StepUpAction<'_>) -> R<StepUpRequest> {
+        self.redirect(challenge.redirect_uri)?;
+        let subject = validated_step_up_subject(&challenge)?;
         let state = random()?;
         let nonce = random()?;
         let verifier = random()?;
-        let v=self.step_post("/api/v1/step-up/requests",json!({"subject":subject,"action":action,"payload_hash":payload_hash,"assurance":assurance,"description":description,"redirect_uri":redirect_uri,"state":state.expose(),"nonce":nonce.expose(),"code_challenge":B64.encode(Sha256::digest(verifier.expose().as_bytes())),"code_challenge_method":"S256","ttl_seconds":ttl_seconds})).await?;
-        let request_token = v["request_token"]
-            .as_str()
-            .filter(|s| {
-                !s.is_empty()
-                    && s.len() <= 256
-                    && s.bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-            })
-            .ok_or(SsoError::Protocol)?;
-        let url = parse(v["authorization_url"].as_str().ok_or(SsoError::Protocol)?)
-            .map_err(|_| SsoError::Protocol)?;
-        if url.origin() != self.cfg().frontend.origin()
-            || url.path() != format!("/step-up/{request_token}")
-            || url.query().is_some()
-            || v["action"] != action
-            || v["payload_hash"] != payload_hash
-            || v["assurance"] != assurance
-        {
-            return Err(SsoError::StepUpBinding);
-        }
-        let expires_at = time::OffsetDateTime::parse(
-            v["expires_at"].as_str().ok_or(SsoError::Protocol)?,
-            &time::format_description::well_known::Rfc3339,
-        )
-        .map_err(|_| SsoError::Protocol)?
-        .unix_timestamp();
-        let now = verify::now()?;
-        let expires_at = u64::try_from(expires_at)
-            .map_err(|_| SsoError::StepUpExpired)?
-            .min(now + u64::from(ttl_seconds));
-        if expires_at <= now {
-            return Err(SsoError::StepUpExpired);
-        }
+        let v = self
+            .step_post(
+                "/api/v1/step-up/requests",
+                json!({
+                    "subject": subject,
+                    "action": challenge.action,
+                    "payload_hash": challenge.payload_hash,
+                    "assurance": challenge.assurance,
+                    "description": challenge.description,
+                    "redirect_uri": challenge.redirect_uri,
+                    "state": state.expose(),
+                    "nonce": nonce.expose(),
+                    "code_challenge": B64.encode(Sha256::digest(verifier.expose().as_bytes())),
+                    "code_challenge_method": "S256",
+                    "ttl_seconds": challenge.ttl_seconds,
+                }),
+            )
+            .await?;
+        let url = bound_step_up_url(&v, &self.cfg().frontend, &challenge)?;
+        let expires_at = step_up_expiry(&v, challenge.ttl_seconds)?;
         Ok(StepUpRequest {
             url: url.as_str().to_owned().into(),
             state,
             verifier,
-            redirect: redirect_uri.into(),
+            redirect: challenge.redirect_uri.into(),
             binding: StepUpBinding {
                 subject,
-                action: action.into(),
-                payload_hash: payload_hash.into(),
-                assurance: assurance.into(),
+                action: challenge.action.into(),
+                payload_hash: challenge.payload_hash.into(),
+                assurance: challenge.assurance.into(),
                 nonce,
             },
             expires_at,
@@ -219,5 +254,66 @@ impl SsoClient {
             issuer: f.issuer,
             client_id: f.client_id,
         })
+    }
+}
+
+#[cfg(test)]
+mod challenge_tests {
+    use super::*;
+
+    #[test]
+    fn response_locator_rejects_invalid_syntax_and_wrong_binding_separately() {
+        let frontend = Url::parse("https://issuer.example.test/").unwrap();
+        let digest = "a".repeat(64);
+        let challenge = StepUpAction {
+            subject: "00000000-0000-0000-0000-000000000001",
+            action: "document.view",
+            payload_hash: &digest,
+            assurance: "reauth_mfa",
+            description: "Read a document",
+            redirect_uri: "https://rp.example.test/callback",
+            ttl_seconds: 300,
+        };
+        assert_eq!(
+            validated_step_up_subject(&challenge).unwrap(),
+            challenge.subject
+        );
+        let good = json!({"request_token":"token","authorization_url":"https://issuer.example.test/step-up/token",
+            "action":challenge.action,"payload_hash":challenge.payload_hash,"assurance":challenge.assurance});
+        assert!(bound_step_up_url(&good, &frontend, &challenge).is_ok());
+        for (field, value) in [
+            ("request_token", json!("bad/token")),
+            ("authorization_url", json!("not a URL")),
+        ] {
+            let mut bad = good.clone();
+            bad[field] = value;
+            assert_eq!(
+                bound_step_up_url(&bad, &frontend, &challenge),
+                Err(SsoError::Protocol)
+            );
+        }
+        for (field, value) in [
+            (
+                "authorization_url",
+                json!("https://other.example.test/step-up/token"),
+            ),
+            (
+                "authorization_url",
+                json!("https://issuer.example.test/step-up/token?x=1"),
+            ),
+            ("action", json!("different.action")),
+            ("payload_hash", json!("other")),
+            ("assurance", json!("reauth_basic")),
+        ] {
+            let mut bad = good.clone();
+            bad[field] = value;
+            assert_eq!(
+                bound_step_up_url(&bad, &frontend, &challenge),
+                Err(SsoError::StepUpBinding)
+            );
+        }
+        for description in ["", " trailing ", "invalid<script>", "with\nnewline"] {
+            assert!(!valid_step_up_description(description));
+        }
     }
 }

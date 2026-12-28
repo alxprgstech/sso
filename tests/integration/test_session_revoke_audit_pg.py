@@ -69,6 +69,17 @@ async def test_session_revoke_audit_records_only_actual_deletions_pg(pg_session,
     )
     foreign_id = foreign_session.id
 
+    await verify_missing_and_foreign_session(
+        pg_session, pg_client, headers, user_id, foreign_id, current_session_id
+    )
+    await verify_single_revocation(pg_session, pg_client, headers, user_id)
+    await verify_bulk_revocation(pg_session, pg_client, headers, user_id, current_session_id)
+    await verify_logout_revocation(pg_session, pg_client, headers)
+
+
+async def verify_missing_and_foreign_session(
+    pg_session, pg_client, headers, user_id, foreign_id, current_session_id
+):
     missing_id = uuid.uuid4()
     missing = await authorized_request(
         pg_client,
@@ -96,6 +107,8 @@ async def test_session_revoke_audit_records_only_actual_deletions_pg(pg_session,
     assert await pg_session.get(Session, foreign_id) is not None
     assert await pg_session.get(Session, current_session_id) is not None
 
+
+async def verify_single_revocation(pg_session, pg_client, headers, user_id):
     _, second, _ = await AuthService.create_user_session(
         db=pg_session,
         request=SessionRequest(user_id, None, None),
@@ -117,6 +130,8 @@ async def test_session_revoke_audit_records_only_actual_deletions_pg(pg_session,
     await pg_session.rollback()
     assert await pg_session.get(Session, second_id) is None
 
+
+async def verify_bulk_revocation(pg_session, pg_client, headers, user_id, current_session_id):
     nobody = await authorized_request(
         pg_client,
         MutationRequest("DELETE", "/api/v1/auth/sessions"),
@@ -149,6 +164,8 @@ async def test_session_revoke_audit_records_only_actual_deletions_pg(pg_session,
     assert await pg_session.get(Session, third_id) is None
     assert await pg_session.get(Session, current_session_id) is not None
 
+
+async def verify_logout_revocation(pg_session, pg_client, headers):
     logout = await pg_client.post("/api/v1/auth/logout", headers=headers)
     assert logout.status_code == 200, logout.json()
     logout_events = await _events(pg_session, "logout")

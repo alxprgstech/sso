@@ -160,6 +160,34 @@ async def test_admin_create_and_update_enforce_canonical_email_uniqueness(pg_ses
     assert updated.email == "new.address@example.test"
 
 
+async def test_admin_create_reports_conflict_for_username_and_email_from_distinct_users(pg_session):
+    first = User(username="CrossMatchOne", email="first-cross@example.test")
+    second = User(username="CrossMatchTwo", email="second-cross@example.test")
+    pg_session.add_all([first, second])
+    await pg_session.flush()
+    view = select(User.id, User.username, User.email).order_by(User.id)
+    before = (await pg_session.execute(view)).all()
+    audit_count = await pg_session.scalar(select(func.count()).select_from(AuditEvent))
+    password_count = await pg_session.scalar(select(func.count()).select_from(PasswordCredential))
+
+    with pytest.raises(AuthorizationException) as caught:
+        await AdminService.create_user(
+            pg_session,
+            username="CROSSMATCHONE",
+            email="SECOND-CROSS@Example.Test",
+            password=PASSWORD,
+            roles=["user"],
+        )
+    assert caught.value.status_code == 403
+    assert "уже существует" in caught.value.detail["detail"]
+    assert (await pg_session.execute(view)).all() == before
+    assert await pg_session.scalar(select(func.count()).select_from(AuditEvent)) == audit_count
+    assert (
+        await pg_session.scalar(select(func.count()).select_from(PasswordCredential))
+        == password_count
+    )
+
+
 async def test_bootstrap_canonicalizes_email_and_detects_case_variant_collision(pg_session):
     await pg_session.execute(
         text(

@@ -36,30 +36,38 @@ def render(doc: Mapping[str, Any]) -> bytes:
     return ("\n".join(lines)).encode("utf-8")
 
 
-def _qualities(accept: str) -> tuple[int, int, bool, bool]:
-    """Specific ranges override wildcards (in particular explicit q=0)."""
+def _media_quality(params: list[str]) -> int:
+    q = 1000
+    seen_q = False
+    for param in params:
+        name, sep, value = param.strip().partition("=")
+        if name.strip() != "q":
+            continue
+        value = value.strip()
+        if seen_q or not sep or not _Q.fullmatch(value):
+            return 0
+        seen_q = True
+        whole, _, frac = value.partition(".")
+        q = int(whole) * 1000 + int(frac.ljust(3, "0"))
+    return q
+
+
+def _accept_scores(accept: str) -> dict[str, int]:
     scores: dict[str, int] = {}
-    if len(accept) > 8192:
-        return 0, 0, True, True
     for part in (accept.strip() or "*/*").lower().split(","):
         media, *params = part.strip().split(";")
         media = media.strip()
         if media not in {"text/html", "text/markdown", "text/*", "*/*"}:
             continue
-        q = 1000
-        seen_q = False
-        for param in params:
-            name, sep, value = param.strip().partition("=")
-            if name.strip() != "q":
-                continue
-            value = value.strip()
-            if seen_q or not sep or not _Q.fullmatch(value):
-                q = 0
-                break
-            seen_q = True
-            whole, _, frac = value.partition(".")
-            q = int(whole) * 1000 + int(frac.ljust(3, "0"))
-        scores[media] = max(scores.get(media, 0), q)
+        scores[media] = max(scores.get(media, 0), _media_quality(params))
+    return scores
+
+
+def _qualities(accept: str) -> tuple[int, int, bool, bool]:
+    """Specific ranges override wildcards (in particular explicit q=0)."""
+    if len(accept) > 8192:
+        return 0, 0, True, True
+    scores = _accept_scores(accept)
     if not scores:  # An explicit unrelated media type accepts neither representation.
         return 0, 0, True, True
     wildcard = scores.get("text/*", scores.get("*/*"))
@@ -81,24 +89,22 @@ def _error(status: int, head: bool) -> Response:
     )
 
 
-async def document(request: Request) -> Response:
-    path = request.url.path
-    head = request.method == "HEAD"
-    modes = request.query_params.getlist("ai_mode")
+def _representation(modes: list[str], accept: str) -> tuple[bool, int | None]:
     if len(modes) > 1 or (modes and modes[0] not in {"0", "1", "off", "on", "false", "true"}):
-        return _error(400, head)
-    html, md, html_forbidden, md_forbidden = _qualities(",".join(request.headers.getlist("accept")))
+        return False, 400
+    html, md, html_forbidden, md_forbidden = _qualities(accept)
     if modes:
         markdown = modes[0] in {"1", "on", "true"}
         if (markdown and md_forbidden) or (not markdown and html_forbidden):
-            return _error(406, head)
-    else:
-        if not (html or md):
-            return _error(406, head)
-        markdown = md > html
-    if not markdown:
-        # Consumed by nginx (or Vite middleware), never reflect a supplied path.
-        return Response(headers={"X-Accel-Redirect": "/index.html", "Vary": "Accept"})
+            return False, 406
+        return markdown, None
+    if not (html or md):
+        return False, 406
+    return md > html, None
+
+
+def _markdown_response(request: Request, head: bool) -> Response:
+    path = request.url.path
     doc = next(d for d in DOCUMENTS if d["path"] == path and path in PATHS)
     body = render(doc)
     etag = '"md-' + hashlib.sha256(body).hexdigest() + '"'
@@ -115,6 +121,19 @@ async def document(request: Request) -> Response:
     return Response(
         b"" if head else body, media_type="text/markdown; charset=utf-8", headers=headers
     )
+
+
+async def document(request: Request) -> Response:
+    head = request.method == "HEAD"
+    markdown, error = _representation(
+        request.query_params.getlist("ai_mode"), ",".join(request.headers.getlist("accept"))
+    )
+    if error is not None:
+        return _error(error, head)
+    if not markdown:
+        # Consumed by nginx (or Vite middleware), never reflect a supplied path.
+        return Response(headers={"X-Accel-Redirect": "/index.html", "Vary": "Accept"})
+    return _markdown_response(request, head)
 
 
 for _path in PATHS:

@@ -27,10 +27,8 @@ def normalize_username(value: str) -> str:
 
 def validate_email(value: str) -> str:
     canonical = canonical_email(value)
-    if (
-        len(canonical) < EMAIL_MIN_LENGTH
-        or len(canonical) > EMAIL_MAX_LENGTH
-        or not EMAIL_RE.fullmatch(canonical)
+    if not EMAIL_MIN_LENGTH <= len(canonical) <= EMAIL_MAX_LENGTH or not EMAIL_RE.fullmatch(
+        canonical
     ):
         raise ValueError("Некорректный формат email")
     return canonical
@@ -38,10 +36,8 @@ def validate_email(value: str) -> str:
 
 def validate_username(value: str) -> str:
     cleaned = normalize_username(value)
-    if (
-        len(cleaned) < USERNAME_MIN_LENGTH
-        or len(cleaned) > USERNAME_MAX_LENGTH
-        or not USERNAME_RE.fullmatch(cleaned)
+    if not USERNAME_MIN_LENGTH <= len(cleaned) <= USERNAME_MAX_LENGTH or not USERNAME_RE.fullmatch(
+        cleaned
     ):
         raise ValueError(
             "Имя пользователя должно содержать от 3 до 64 символов a-z, A-Z, 0-9, _ или -"

@@ -45,23 +45,27 @@ def isolated_client(
     )
 
 
+# Ordering is intentional: specialized exceptions must precede base SDK errors.
+_ERROR_CODES = (
+    (StepUpReplayError, "step_up_replay"),
+    (StepUpAuthenticationError, "step_up_authentication"),
+    (StepUpPolicyError, "step_up_policy"),
+    (StepUpUnavailableError, "step_up_unavailable"),
+    (StepUpBindingError, "step_up_binding"),
+    (StepUpExpiredError, "step_up_expired"),
+    (TokenExpiredError, "token_expired"),
+    (InvalidTokenError, "invalid_token"),
+    (JwksUnavailableError, "jwks_unavailable"),
+    (ConfigurationError, "configuration"),
+    (NetworkError, "network"),
+    (ProtocolError, "protocol"),
+    (DiscoveryError, "discovery"),
+    (AuthorizationError, "authorization"),
+)
+
+
 def error_code(exc: SSOError) -> str:
-    for typ, code in (
-        (StepUpReplayError, "step_up_replay"),
-        (StepUpAuthenticationError, "step_up_authentication"),
-        (StepUpPolicyError, "step_up_policy"),
-        (StepUpUnavailableError, "step_up_unavailable"),
-        (StepUpBindingError, "step_up_binding"),
-        (StepUpExpiredError, "step_up_expired"),
-        (TokenExpiredError, "token_expired"),
-        (InvalidTokenError, "invalid_token"),
-        (JwksUnavailableError, "jwks_unavailable"),
-        (ConfigurationError, "configuration"),
-        (NetworkError, "network"),
-        (ProtocolError, "protocol"),
-        (DiscoveryError, "discovery"),
-        (AuthorizationError, "authorization"),
-    ):
+    for typ, code in _ERROR_CODES:
         if isinstance(exc, typ):
             return code
     return "unclassified_error"

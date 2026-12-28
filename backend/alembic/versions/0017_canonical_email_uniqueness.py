@@ -48,7 +48,7 @@ def _pages(connection, table):
         last = rows[-1][0]
 
 
-def _preflight(connection, table):
+def _require_default_collation(connection, table):
     default_deterministic = connection.scalar(
         sa.text(
             "SELECT c.collisdeterministic AND c.collname = 'default' "
@@ -64,34 +64,41 @@ def _preflight(connection, table):
         raise RuntimeError(
             f"Canonical email migration requires default deterministic collation in {table}"
         )
-    counts = {}
-    for rows in _pages(connection, table):
-        values = [_canonical(email) for _, email in rows]
-        if any(len(value) > 255 for value in values):
-            raise RuntimeError(f"Canonical email length exceeds 255 characters in {table}")
-        # A nonstandard database locale/provider must not interpret a stored
-        # canonical value differently during lookup or unique-index evaluation.
-        indexed = (
-            connection.execute(
-                sa.text(
-                    "SELECT lower(value) FROM unnest(CAST(:emails AS text[])) "
-                    "WITH ORDINALITY AS items(value, ord) ORDER BY ord"
-                ),
-                {"emails": values},
-            )
-            .scalars()
-            .all()
+
+
+def _canonical_batch(connection, table, rows):
+    values = [_canonical(email) for _, email in rows]
+    if any(len(value) > 255 for value in values):
+        raise RuntimeError(f"Canonical email length exceeds 255 characters in {table}")
+    # A nonstandard database locale/provider must not interpret a stored
+    # canonical value differently during lookup or unique-index evaluation.
+    indexed = (
+        connection.execute(
+            sa.text(
+                "SELECT lower(value) FROM unnest(CAST(:emails AS text[])) "
+                "WITH ORDINALITY AS items(value, ord) ORDER BY ord"
+            ),
+            {"emails": values},
         )
-        if indexed != values:
-            raise RuntimeError(f"Canonical email database collation mismatch in {table}")
-        if table != "email_verification_tokens":
-            for value in values:
-                if value not in counts and len(counts) >= _MAX_CANONICAL_EMAILS:
-                    raise RuntimeError(
-                        f"Canonical email migration exceeds bounded distinct-email preflight in {table}; "
-                        "owner-reviewed migration required; no rows were changed"
-                    )
-                counts[value] = counts.get(value, 0) + 1
+        .scalars()
+        .all()
+    )
+    if indexed != values:
+        raise RuntimeError(f"Canonical email database collation mismatch in {table}")
+    return values
+
+
+def _count_canonical_emails(table, counts, values):
+    for value in values:
+        if value not in counts and len(counts) >= _MAX_CANONICAL_EMAILS:
+            raise RuntimeError(
+                f"Canonical email migration exceeds bounded distinct-email preflight in {table}; "
+                "owner-reviewed migration required; no rows were changed"
+            )
+        counts[value] = counts.get(value, 0) + 1
+
+
+def _reject_collisions(table, counts):
     groups = sum(count > 1 for count in counts.values())
     affected = sum(count for count in counts.values() if count > 1)
     if groups:
@@ -99,6 +106,16 @@ def _preflight(connection, table):
             f"Canonical email migration detected {groups} collision group(s) in {table} "
             f"covering {affected} rows; resolve duplicate emails manually; no rows were changed"
         )
+
+
+def _preflight(connection, table):
+    _require_default_collation(connection, table)
+    counts = {}
+    for rows in _pages(connection, table):
+        values = _canonical_batch(connection, table, rows)
+        if table != "email_verification_tokens":
+            _count_canonical_emails(table, counts, values)
+    _reject_collisions(table, counts)
 
 
 def upgrade() -> None:

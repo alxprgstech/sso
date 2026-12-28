@@ -7,8 +7,33 @@ import json
 import sys
 from pathlib import Path
 
-from alxprgs_sso import SSOError
+from alxprgs_sso import SSOClient, SSOError
 from contract_process import error_code, isolated_client
+
+
+async def _observe(client: SSOClient, case: dict, audience: str) -> str:
+    token, bindings = case["token"], case["bindings"]
+    try:
+        if case["kind"] == "access":
+            await client.validate_access_token(token, audience=audience)
+        elif case["kind"] == "id":
+            await client.validate_id_token(
+                token, nonce=bindings["nonce"], max_age=bindings.get("max_age")
+            )
+        elif case["kind"] == "step_up":
+            await client.verify_step_up_proof(
+                token,
+                expected_subject=bindings["subject"],
+                expected_action=bindings["action"],
+                expected_payload_hash=bindings["payload_hash"],
+                expected_assurance=bindings["assurance"],
+                expected_nonce=bindings["nonce"],
+            )
+        else:
+            raise ValueError("Unknown vector kind")
+        return "ok"
+    except SSOError as exc:
+        return error_code(exc)
 
 
 async def run(path: Path, transport: str) -> dict[str, str]:
@@ -21,29 +46,7 @@ async def run(path: Path, transport: str) -> dict[str, str]:
         for case in bundle["cases"]:
             if case["name"] in outcomes:
                 raise ValueError("Duplicate case")
-            token, b = case["token"], case["bindings"]
-            try:
-                if case["kind"] == "access":
-                    await client.validate_access_token(token, audience=bundle["audience"])
-                elif case["kind"] == "id":
-                    await client.validate_id_token(
-                        token, nonce=b["nonce"], max_age=b.get("max_age")
-                    )
-                elif case["kind"] == "step_up":
-                    await client.verify_step_up_proof(
-                        token,
-                        expected_subject=b["subject"],
-                        expected_action=b["action"],
-                        expected_payload_hash=b["payload_hash"],
-                        expected_assurance=b["assurance"],
-                        expected_nonce=b["nonce"],
-                    )
-                else:
-                    raise ValueError("Unknown vector kind")
-                outcome = "ok"
-            except SSOError as exc:
-                outcome = error_code(exc)
-            outcomes[case["name"]] = outcome
+            outcomes[case["name"]] = await _observe(client, case, bundle["audience"])
     return outcomes
 
 

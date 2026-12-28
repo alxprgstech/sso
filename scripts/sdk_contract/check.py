@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from generate import ROOT, generate, read, write_private
-from http_cases import http_results
+from http_cases import HttpScenario, http_results
 from provider import mock_provider
 from reference import verify
 
@@ -38,54 +38,56 @@ def run_adapter(name: str, cmd: list[str], env: dict[str, str]) -> dict[str, str
         raise SystemExit(f"{name}: adapter did not return valid JSON") from None
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--adapter", choices=["all", "python", "rust", "reference"], default="all")
-    parser.add_argument("--report", type=Path)
-    opt = parser.parse_args()
-    bundle = generate()
+def _expected_vectors(bundle: dict) -> dict[str, str]:
     expected = {c["name"]: c["expected"] for c in bundle["cases"]}
     if len(expected) != len(bundle["cases"]):
         raise SystemExit("duplicate vector names")
-    passed = []
-    check_results(expected, {c["name"]: verify(bundle, c) for c in bundle["cases"]}, "SSO")
-    passed.append("server")
+    return expected
+
+
+def _vector_commands(path: Path, base: str) -> dict[str, list[str]]:
+    return {
+        "python": [
+            sys.executable,
+            "packages/python-sdk/tests/run_contract_vectors.py",
+            str(path),
+            base,
+        ],
+        "rust": [
+            "cargo",
+            "run",
+            "--quiet",
+            "--locked",
+            "--manifest-path",
+            "packages/rust-sdk/Cargo.toml",
+            "--example",
+            "contract_vectors",
+            "--",
+            str(path),
+            base,
+        ],
+    }
+
+
+def _check_sdks(adapter: str, bundle: dict, expected: dict[str, str]) -> list[str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "packages/python-sdk"), str(ROOT / "backend")])
+    passed = []
     with tempfile.TemporaryDirectory() as tmp, mock_provider(bundle) as (base, state):
         path = Path(tmp) / "bundle.json"
         write_private(path, bundle)
-        if opt.adapter in {"all", "python"}:
-            cmd = [
-                sys.executable,
-                "packages/python-sdk/tests/run_contract_vectors.py",
-                str(path),
-                base,
-            ]
-            check_results(expected, run_adapter("python", cmd, env), "python")
-            passed.append("python")
-        if opt.adapter in {"all", "rust"}:
-            cmd = [
-                "cargo",
-                "run",
-                "--quiet",
-                "--locked",
-                "--manifest-path",
-                "packages/rust-sdk/Cargo.toml",
-                "--example",
-                "contract_vectors",
-                "--",
-                str(path),
-                base,
-            ]
-            check_results(expected, run_adapter("rust", cmd, env), "rust")
-            passed.append("rust")
+        for name, cmd in _vector_commands(path, base).items():
+            if adapter in {"all", name}:
+                check_results(expected, run_adapter(name, cmd, env), name)
+                passed.append(name)
         http_expected = {c["name"]: c["expected"] for c in read("http.json")["cases"]}
-        for lang in passed:
-            if lang != "server":
-                check_results(
-                    http_expected, http_results(lang, bundle, base, state, env), lang + "/HTTP"
-                )
+        scenario = HttpScenario(bundle, base, state, env)
+        for name in passed:
+            check_results(http_expected, http_results(name, scenario), name + "/HTTP")
+    return passed
+
+
+def _report(bundle: dict, expected: dict, passed: list[str]) -> dict:
     sha = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=ROOT,
@@ -113,7 +115,7 @@ def main():
             text=True,
         ).strip()
     )
-    report = {
+    return {
         "vectors_version": bundle["version"],
         "sso_sha": None if source_dirty else sha,
         "checkout_head_sha": sha,
@@ -123,6 +125,18 @@ def main():
         "http_errors_per_sdk": len(read("http.json")["cases"]) if len(passed) > 1 else 0,
         "scenario": "synthetic mock HTTP; not a live SSO run",
     }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--adapter", choices=["all", "python", "rust", "reference"], default="all")
+    parser.add_argument("--report", type=Path)
+    opt = parser.parse_args()
+    bundle = generate()
+    expected = _expected_vectors(bundle)
+    check_results(expected, {c["name"]: verify(bundle, c) for c in bundle["cases"]}, "SSO")
+    passed = ["server", *_check_sdks(opt.adapter, bundle, expected)]
+    report = _report(bundle, expected, passed)
     if opt.report:
         opt.report.parent.mkdir(parents=True, exist_ok=True)
         opt.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

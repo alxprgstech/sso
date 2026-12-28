@@ -375,3 +375,31 @@ async fn step_up_distinguishes_network_from_feature_unavailable() {
         assert!(matches!(c.create_step_up(action()).await,Err(e) if e==expected));
     }
 }
+
+#[test]
+fn token_response_protocol_rejects_malformed_meta_and_secret_fields() {
+    let valid = json!({"access_token":"access","id_token":"id","refresh_token":"refresh",
+        "token_type":"bEaReR","expires_in":300,"scope":"openid profile"});
+    let bytes = valid.to_string();
+    assert!(decode_token_response(200, bytes.as_bytes()).is_ok());
+    assert!(matches!(
+        decode_token_response(201, bytes.as_bytes()),
+        Err(SsoError::Protocol)
+    ));
+    for (field, invalid) in [
+        ("access_token", json!("")),
+        ("access_token", json!("x".repeat(16385))),
+        ("id_token", json!("")),
+        ("refresh_token", json!("x".repeat(16385))),
+        ("token_type", json!("MAC")),
+        ("expires_in", json!(0)),
+        ("scope", json!("openid  profile")),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[field] = invalid;
+        assert!(matches!(
+            decode_token_response(200, malformed.to_string().as_bytes()),
+            Err(SsoError::Protocol)
+        ));
+    }
+}

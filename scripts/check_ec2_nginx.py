@@ -17,7 +17,7 @@ def run(*args):
     return subprocess.run(args, check=True, capture_output=True).stdout
 
 
-def main():
+def prepare_tls_fixture():
     for script in ("bootstrap.sh", "upload.sh"):
         run("bash", "-n", f"/check/ec2/{script}")
     certs = Path("/etc/letsencrypt/live/auth.alxprgs.tech")
@@ -40,6 +40,10 @@ def main():
         "-out",
         str(certs / "fullchain.pem"),
     )
+    return certs
+
+
+def prepare_nginx_fixture():
     release = Path("/opt/alxprgs-sso/current")
     (release / "public").mkdir(parents=True)
     (release / "public/index.html").write_text("synthetic frontend")
@@ -65,36 +69,33 @@ def main():
     with Path("/etc/hosts").open("a") as hosts:
         hosts.write("\n127.0.0.1 auth.alxprgs.tech\n")
 
-    class Backend(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path.startswith("/privacy"):
-                if self.headers.get("Accept") == "text/markdown":
-                    assert "Cookie" not in self.headers and "Authorization" not in self.headers
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/markdown; charset=utf-8")
-                    self.end_headers()
-                    self.wfile.write(b"# Public fixture")
-                else:
-                    self.send_response(200)
-                    self.send_header("X-Accel-Redirect", "/index.html")
-                    self.end_headers()
-                return
-            payload = json.dumps(dict(self.headers)).encode()
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(payload)
+    return state, template
 
-        def log_message(self, *args):
-            pass
 
-    backend = http.server.HTTPServer(("127.0.0.1", 8000), Backend)
-    threading.Thread(target=backend.serve_forever, daemon=True).start()
-    run("nginx", "-t")
-    run("nginx")
-    context = ssl.create_default_context(cafile=str(certs / "fullchain.pem"))
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context)
-    )
+class Backend(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/privacy"):
+            if self.headers.get("Accept") == "text/markdown":
+                assert "Cookie" not in self.headers and "Authorization" not in self.headers
+                self.send_response(200)
+                self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"# Public fixture")
+            else:
+                self.send_response(200)
+                self.send_header("X-Accel-Redirect", "/index.html")
+                self.end_headers()
+            return
+        payload = json.dumps(dict(self.headers)).encode()
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *args):
+        pass
+
+
+def verify_static_headers(opener):
     with opener.open("https://auth.alxprgs.tech/") as response:
         assert response.read() == b"synthetic frontend"
         assert response.headers["Strict-Transport-Security"]
@@ -105,6 +106,9 @@ def main():
         # The per-URI Cache-Control map must not drop the server security headers.
         assert response.headers["Strict-Transport-Security"]
         assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def verify_proxy_headers(opener):
     request = urllib.request.Request(
         "https://auth.alxprgs.tech/api/check?secret=do-not-log",
         headers={
@@ -120,6 +124,9 @@ def main():
         assert headers["X-Forwarded-Proto"] == "https"
         assert headers["Host"] == "auth.alxprgs.tech"
         assert "Forwarded" not in headers and "X-ALX-Geo-City" not in headers
+
+
+def verify_public_negotiation(opener):
     for path, accept, expected in (
         ("/privacy", "text/markdown", b"# Public fixture"),
         ("/privacy", "text/html", b"synthetic frontend"),
@@ -136,6 +143,9 @@ def main():
         with opener.open(public) as response:
             assert response.headers["Vary"] == "Accept"
             assert response.read() == expected
+
+
+def verify_maintenance(opener, state, template):
     (state / "maintenance").touch()
     for path in (
         "/",
@@ -158,14 +168,9 @@ def main():
     (state / "maintenance").unlink()
     with opener.open("https://auth.alxprgs.tech/") as response:
         assert response.status == 200
-    run("nginx", "-s", "quit")
-    log = Path("/var/log/nginx/sso-access.log").read_text()
-    assert "do-not-log" not in log and "secret=" not in log and "203.0.113.1" not in log
-    backend.shutdown()
-    print(
-        "PASS: Ubuntu nginx config, trusted TLS, forwarded-header overwrite, maintenance, ACME, safe logs, bash syntax"
-    )
 
+
+def verify_operator_configuration():
     spec = importlib.util.spec_from_file_location("ssoctl", "/check/ec2/ssoctl.py")
     ctl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ctl)
@@ -192,6 +197,10 @@ def main():
     print(
         "PASS: real OpenSSL persistent configuration, permissions, default-on MFA flags and idempotent configure"
     )
+    return ctl
+
+
+def verify_operator_lock(ctl, state):
     # Prove actual flock exclusion between independent processes.
     marker = state / "child-acquired"
     with ctl.locked():
@@ -208,6 +217,33 @@ def main():
     assert process.wait(timeout=5) == 0
     assert marker.exists()
     print("PASS: independent-process deployment flock")
+
+
+def main():
+    certs = prepare_tls_fixture()
+    state, template = prepare_nginx_fixture()
+    backend = http.server.HTTPServer(("127.0.0.1", 8000), Backend)
+    threading.Thread(target=backend.serve_forever, daemon=True).start()
+    run("nginx", "-t")
+    run("nginx")
+    context = ssl.create_default_context(cafile=str(certs / "fullchain.pem"))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context)
+    )
+    verify_static_headers(opener)
+    verify_proxy_headers(opener)
+    verify_public_negotiation(opener)
+    verify_maintenance(opener, state, template)
+    run("nginx", "-s", "quit")
+    log = Path("/var/log/nginx/sso-access.log").read_text()
+    assert "do-not-log" not in log and "secret=" not in log and "203.0.113.1" not in log
+    backend.shutdown()
+    print(
+        "PASS: Ubuntu nginx config, trusted TLS, forwarded-header overwrite, maintenance, ACME, safe logs, bash syntax"
+    )
+
+    ctl = verify_operator_configuration()
+    verify_operator_lock(ctl, state)
 
 
 if __name__ == "__main__":

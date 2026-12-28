@@ -8,8 +8,8 @@ import pytest
 from scripts.migration_evidence import CONFIG, evidence
 
 
-def test_publisher_binds_immutable_history_ini_image_and_outer_digest(tmp_path):
-    app = "sso"
+@pytest.mark.parametrize("app", ["mp", "sso"])
+def test_publisher_binds_immutable_history_ini_image_and_outer_digest(tmp_path, app):
     root, package, role, db_role, url = CONFIG[app]
     src = tmp_path / root
     (src / "versions").mkdir(parents=True)
@@ -73,3 +73,58 @@ def test_publisher_binds_immutable_history_ini_image_and_outer_digest(tmp_path):
     )
     with pytest.raises(ValueError, match="committed source"):
         evidence(tmp_path, app, sha, "next", image, "9" * 64)
+
+
+@pytest.mark.parametrize("app", ["mp", "sso"])
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("revision='second'\ndown_revision='missing'\n", "nonlinear-or-incomplete-graph"),
+        ("revision='second'\ndown_revision='second'\n", "nonlinear-or-incomplete-graph"),
+        (
+            "revision='second'\ndown_revision='first'\nrevision='third'\n",
+            "unsupported-revision-metadata",
+        ),
+        ("revision='second'\ndown_revision=('first','other')\n", "unsupported-revision-metadata"),
+    ],
+)
+def test_publisher_retains_refusal_reason_for_unqualified_graphs(tmp_path, app, body, reason):
+    prefix, package, _, _, _ = CONFIG[app]
+    source = tmp_path / prefix
+    (source / "versions").mkdir(parents=True)
+    (tmp_path / package).mkdir(parents=True)
+    (tmp_path / package / "__init__.py").write_text("# fixture")
+    ini = tmp_path / (prefix + ".ini")
+    ini.write_text("[alembic]\nscript_location=alembic\n")
+    (source / "versions/1.py").write_text("revision='first'\ndown_revision=None\n")
+    (source / "versions/2.py").write_text(body)
+    digest = hashlib.sha256()
+    for path in sorted(source.rglob("*.py")):
+        digest.update(path.relative_to(tmp_path).as_posix().encode())
+        if app == "mp":
+            digest.update(b"\0")
+        digest.update(path.read_bytes())
+    if app == "mp":
+        digest.update(ini.read_bytes())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@localhost",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "test",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path).decode().strip()
+    report = evidence(tmp_path, app, sha, "second", "sha256:" + "7" * 64, digest.hexdigest())
+    assert report["state"] == "not-qualified" and report["reason"] == reason
+    assert "graph" not in report and "execution_profile" not in report

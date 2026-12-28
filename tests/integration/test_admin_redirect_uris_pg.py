@@ -51,13 +51,7 @@ async def test_admin_redirect_uri_endpoint_requires_auth_rbac_reauth_and_csrf(
     assert anonymous.status_code == 401
 
     admin_mfa = await login_admin_with_mfa_direct(pg_session, pg_client, "redirect_admin", password)
-    without_csrf = await pg_client.put(
-        path, headers={"X-Reauthentication": "invalid"}, json=payload
-    )
-    assert without_csrf.status_code in {401, 403}
-    without_proof = await pg_client.put(path, headers=admin_mfa.headers, json=payload)
-    assert without_proof.status_code == 401
-    assert without_proof.json()["error"] == "reauthentication_required"
+    await assert_redirect_authorization_required(pg_client, path, payload, admin_mfa.headers)
 
     authorized = await authorized_request(
         pg_client,
@@ -92,6 +86,20 @@ async def test_admin_redirect_uri_endpoint_requires_auth_rbac_reauth_and_csrf(
     )
     assert confirmed.status_code == 200, confirmed.json()
     assert confirmed.json()["redirect_uris"] == [LOGIN_URI]
+    await assert_redirect_audit(pg_session)
+
+
+async def assert_redirect_authorization_required(pg_client, path, payload, headers):
+    without_csrf = await pg_client.put(
+        path, headers={"X-Reauthentication": "invalid"}, json=payload
+    )
+    assert without_csrf.status_code in {401, 403}
+    without_proof = await pg_client.put(path, headers=headers, json=payload)
+    assert without_proof.status_code == 401
+    assert without_proof.json()["error"] == "reauthentication_required"
+
+
+async def assert_redirect_audit(pg_session):
     events = (
         await pg_session.scalars(
             select(AuditEvent)

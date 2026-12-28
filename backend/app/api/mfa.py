@@ -488,20 +488,26 @@ async def _request_unverified_email(context: EmailRequestContext, email: str) ->
     )
     target_users = list(result.scalars().all())
 
-    if len(target_users) == 1 and target_users[0].is_active and not target_users[0].email_verified:
-        try:
-            await EmailVerificationService.send_verification(
-                context.db,
-                target_users[0],
-                clean_email,
-                context.settings,
-                request_details(context.request, context.settings),
-            )
-        except SESEmailDeliveryError:
-            # The public endpoint must not distinguish a known address whose
-            # provider failed from an unknown address: keep the same neutral
-            # response while only the failure audit records the event.
-            return
+    if len(target_users) != 1:
+        return
+    target = target_users[0]
+    if not target.is_active:
+        return
+    if target.email_verified:
+        return
+    try:
+        await EmailVerificationService.send_verification(
+            context.db,
+            target,
+            clean_email,
+            context.settings,
+            request_details(context.request, context.settings),
+        )
+    except SESEmailDeliveryError:
+        # The public endpoint must not distinguish a known address whose
+        # provider failed from an unknown address: keep the same neutral
+        # response while only the failure audit records the event.
+        return
 
 
 @email_router.post("/request")

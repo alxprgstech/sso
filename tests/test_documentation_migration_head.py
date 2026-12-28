@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Iterator
 
+import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from app.core.database_policy import SCHEMA_REVISION
@@ -91,18 +92,19 @@ def test_current_migration_head_is_the_alembic_head():
     assert ScriptDirectory.from_config(cfg).get_heads() == [SCHEMA_REVISION]
 
 
-def test_active_documentation_matches_the_current_head():
-    problems: list[str] = []
-    for relative in DOCUMENTS:
-        text = (ROOT / relative).read_text(encoding="utf-8")
-        for section in markdown_sections(text):
-            if section.historical:
-                continue
-            for line in section.lines:
-                problems.extend(_line_problems(relative, section.title, line))
+@pytest.mark.parametrize("relative", DOCUMENTS)
+def test_active_documentation_matches_the_current_head(relative):
+    text = (ROOT / relative).read_text(encoding="utf-8")
+    problems = [
+        problem
+        for section in markdown_sections(text)
+        if not section.historical
+        for line in section.lines
+        for problem in _line_problems(relative, section.title, line)
+    ]
     assert problems == []
 
 
-def test_active_documentation_keeps_upgrade_head_as_primary_command():
-    for relative in ("README.md", "docs/operations.md", "docs/migration.md"):
-        assert "alembic upgrade head" in _active_text(relative)
+@pytest.mark.parametrize("relative", ("README.md", "docs/operations.md", "docs/migration.md"))
+def test_active_documentation_keeps_upgrade_head_as_primary_command(relative):
+    assert "alembic upgrade head" in _active_text(relative)

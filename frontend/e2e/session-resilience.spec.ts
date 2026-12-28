@@ -1,6 +1,6 @@
 // Real Chromium rendering of the session-resilience flow with deterministic API fixtures.
 // Full-stack authentication is covered by privacy.spec.ts and the server suites.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,10 +27,7 @@ const profile: UserProfile = {
   session_purpose: "full",
 };
 
-test("503 preserves the signed-in shell and retry restores it without reload", async ({
-  page,
-}) => {
-  fs.mkdirSync(screenshotDir, { recursive: true });
+async function mockSession(page: Page) {
   let meCalls = 0;
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
@@ -74,6 +71,13 @@ test("503 preserves the signed-in shell and retry restores it without reload", a
     await route.fulfill({ status: 404, json: { detail: `Unconfigured: ${key}` } });
   });
 
+  return () => meCalls;
+}
+
+test("503 preserves the signed-in shell and retry restores it without reload", async ({ page }) => {
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  const calls = await mockSession(page);
+
   await page.goto("/login");
   await expect(page.getByRole("heading", { name: "Вход в ALXPRGS" })).toBeVisible();
   await page.getByPlaceholder("user@alxprgs.tech").fill("resilience_admin");
@@ -86,7 +90,7 @@ test("503 preserves the signed-in shell and retry restores it without reload", a
     "Сервис временно недоступен (503). Сессия сохранена",
   );
   await expect(page.locator("header").getByText("resilience_admin", { exact: true })).toBeVisible();
-  expect(meCalls).toBe(2);
+  expect(calls()).toBe(2);
 
   await page.screenshot({
     path: path.join(screenshotDir, "01-session-503-user-preserved.png"),
@@ -102,7 +106,7 @@ test("503 preserves the signed-in shell and retry restores it without reload", a
   await expect(page.getByRole("heading", { name: "Профиль", level: 1 })).toBeVisible();
   await expect(page.locator("header").getByText("resilience_admin", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __sessionResilienceMarker?: string }).__sessionResilienceMarker)).toBe("same-document");
-  expect(meCalls).toBe(3);
+  expect(calls()).toBe(3);
 
   await page.screenshot({
     path: path.join(screenshotDir, "02-session-retry-restored.png"),

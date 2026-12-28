@@ -42,28 +42,38 @@ def require(truth, label):
         pytest.fail(label, pytrace=False)
 
 
-@asynccontextmanager
-async def isolated_provider(monkeypatch):
+def configure_loopback_provider(monkeypatch, base):
     from app import main
     from app.core import security
     from app.services import oidc_service
 
+    settings = (main.settings, get_settings(), security.settings, oidc_service.settings)
+    overrides = {
+        "OIDC_ISSUER": ISSUER,
+        "BASE_URL": base,
+        "FRONTEND_URL": base,
+        "FEATURE_EXTERNAL_STEP_UP_ENABLED": True,
+    }
+    for cfg in settings:
+        for field, value in overrides.items():
+            monkeypatch.setattr(cfg, field, value)
+
+
+async def wait_for_provider_start(server, task):
+    async with asyncio.timeout(10):
+        while not server.started:
+            if task.done():
+                await task
+                raise RuntimeError("SSO loopback server did not start")
+            await asyncio.sleep(0.01)
+
+
+@asynccontextmanager
+async def isolated_provider(monkeypatch):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         base = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        for cfg in (
-            main.settings,
-            get_settings(),
-            security.settings,
-            oidc_service.settings,
-        ):
-            for field, value in {
-                "OIDC_ISSUER": ISSUER,
-                "BASE_URL": base,
-                "FRONTEND_URL": base,
-                "FEATURE_EXTERNAL_STEP_UP_ENABLED": True,
-            }.items():
-                monkeypatch.setattr(cfg, field, value)
+        configure_loopback_provider(monkeypatch, base)
         # Bind exclusively to an ephemeral loopback socket. App's existing
         # test DB dependency is the only persistence adapter, never a fake OP.
         server = uvicorn.Server(
@@ -77,12 +87,7 @@ async def isolated_provider(monkeypatch):
         )
         task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
-            async with asyncio.timeout(10):
-                while not server.started:
-                    if task.done():
-                        await task
-                        raise RuntimeError("SSO loopback server did not start")
-                    await asyncio.sleep(0.01)
+            await wait_for_provider_start(server, task)
             yield base
         finally:
             server.should_exit = True
@@ -334,12 +339,98 @@ async def test_live_sdk_lifecycle(pg_session, pg_client, monkeypatch, caplog, la
         )
 
 
-@pytest.mark.parametrize("language", ["python", "rust"])
-async def test_live_key_rotation(pg_client, monkeypatch, tmp_path, language):
-    """Samples are minted by the real test issuer and verified through live HTTP JWKS."""
+async def verify_rotation_samples(http, tmp_path, language, name, items):
+    import time
+
+    jwks = (await http.get("/.well-known/jwks.json")).json()
+    bundle = {
+        "version": "1",
+        "now": int(time.time()),
+        "issuer": ISSUER,
+        "audience": "contract-client",
+        "jwks": jwks,
+        "cases": [
+            {"name": n, "kind": "access", "token": t, "bindings": {}, "expected": e}
+            for n, t, e in items
+        ],
+    }
+    path = tmp_path / (name + ".json")
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(bundle, f)
+        args = (
+            [sys.executable, "packages/python-sdk/tests/run_contract_vectors.py"]
+            if language == "python"
+            else [
+                "cargo",
+                "run",
+                "--quiet",
+                "--locked",
+                "--manifest-path",
+                "packages/rust-sdk/Cargo.toml",
+                "--example",
+                "contract_vectors",
+                "--",
+            ]
+        )
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            [*args, str(path), str(http.base_url).rstrip("/")],
+            cwd=ROOT,
+            env=os.environ | {"PYTHONPATH": str(ROOT / "packages/python-sdk")},
+            capture_output=True,
+            timeout=300,
+        )
+        require(proc.returncode == 0, f"{language}/{name}: driver failed")
+        response = json.loads(proc.stdout)
+        require(
+            response == {n: e for n, _, e in items},
+            f"{language}/{name}: invalid normalized results",
+        )
+    finally:
+        path.unlink(missing_ok=True)
+    return {key["kid"] for key in jwks["keys"]}
+
+
+def rotation_samples(monkeypatch, security):
     import time
     from types import SimpleNamespace
 
+    claims = {
+        "sub": "synthetic-rotation-user",
+        "token_use": "access_token",
+        "aud": "contract-client",
+        "scope": "openid",
+    }
+    old = security.create_jwt(claims, 900)
+    new_kid = security.rotate_active_signing_key("sdk-contract-next")
+    new = security.create_jwt(claims, 900)
+    wrong_aud = security.create_jwt(claims | {"aud": "other-rp"}, 900)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(security.settings, "OIDC_ISSUER", "https://previous.example.test")
+        wrong_iss = security.create_jwt(claims, 900)
+    with monkeypatch.context() as scoped:
+        past = time.time() - 1500
+        scoped.setattr(security, "time", SimpleNamespace(time=lambda: past))
+        expired = security.create_jwt(claims, 60)
+    overlap = [
+        ("rotation.old", old, "ok"),
+        ("rotation.new", new, "ok"),
+        ("rotation.other_rp", wrong_aud, "invalid_token"),
+        ("rotation.other_issuer", wrong_iss, "invalid_token"),
+        ("rotation.expired", expired, "token_expired"),
+    ]
+    after_retirement = [
+        ("rotation.old", old, "invalid_token"),
+        ("rotation.new", new, "ok"),
+    ]
+    return new_kid, overlap, after_retirement
+
+
+@pytest.mark.parametrize("language", ["python", "rust"])
+async def test_live_key_rotation(pg_client, monkeypatch, tmp_path, language):
+    """Samples are minted by the real test issuer and verified through live HTTP JWKS."""
     from app.core import security
 
     old_kid = security.get_active_key_id()
@@ -351,89 +442,15 @@ async def test_live_key_rotation(pg_client, monkeypatch, tmp_path, language):
         isolated_provider(monkeypatch) as base,
         httpx.AsyncClient(base_url=base, trust_env=False) as http,
     ):
-        claims = {
-            "sub": "synthetic-rotation-user",
-            "token_use": "access_token",
-            "aud": "contract-client",
-            "scope": "openid",
-        }
-        old = security.create_jwt(claims, 900)
-        new_kid = security.rotate_active_signing_key("sdk-contract-next")
-        new = security.create_jwt(claims, 900)
-        wrong_aud = security.create_jwt(claims | {"aud": "other-rp"}, 900)
-        with monkeypatch.context() as scoped:
-            scoped.setattr(security.settings, "OIDC_ISSUER", "https://previous.example.test")
-            wrong_iss = security.create_jwt(claims, 900)
-        with monkeypatch.context() as scoped:
-            past = time.time() - 1500
-            scoped.setattr(security, "time", SimpleNamespace(time=lambda: past))
-            expired = security.create_jwt(claims, 60)
-
-        async def verify_samples(name, items):
-            jwks = (await http.get("/.well-known/jwks.json")).json()
-            bundle = {
-                "version": "1",
-                "now": int(time.time()),
-                "issuer": ISSUER,
-                "audience": "contract-client",
-                "jwks": jwks,
-                "cases": [
-                    {"name": n, "kind": "access", "token": t, "bindings": {}, "expected": e}
-                    for n, t, e in items
-                ],
-            }
-            path = tmp_path / (name + ".json")
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            try:
-                with os.fdopen(fd, "w") as f:
-                    json.dump(bundle, f)
-                args = (
-                    [sys.executable, "packages/python-sdk/tests/run_contract_vectors.py"]
-                    if language == "python"
-                    else [
-                        "cargo",
-                        "run",
-                        "--quiet",
-                        "--locked",
-                        "--manifest-path",
-                        "packages/rust-sdk/Cargo.toml",
-                        "--example",
-                        "contract_vectors",
-                        "--",
-                    ]
-                )
-                proc = await asyncio.to_thread(
-                    subprocess.run,
-                    [*args, str(path), base],
-                    cwd=ROOT,
-                    env=os.environ | {"PYTHONPATH": str(ROOT / "packages/python-sdk")},
-                    capture_output=True,
-                    timeout=300,
-                )
-                require(proc.returncode == 0, f"{language}/{name}: driver failed")
-                response = json.loads(proc.stdout)
-                require(
-                    response == {n: e for n, _, e in items},
-                    f"{language}/{name}: invalid normalized results",
-                )
-            finally:
-                path.unlink(missing_ok=True)
-            return {key["kid"] for key in jwks["keys"]}
-
-        keys = await verify_samples(
-            "overlap",
-            [
-                ("rotation.old", old, "ok"),
-                ("rotation.new", new, "ok"),
-                ("rotation.other_rp", wrong_aud, "invalid_token"),
-                ("rotation.other_issuer", wrong_iss, "invalid_token"),
-                ("rotation.expired", expired, "token_expired"),
-            ],
-        )
+        new_kid, overlap, after_retirement = rotation_samples(monkeypatch, security)
+        keys = await verify_rotation_samples(http, tmp_path, language, "overlap", overlap)
         require(old_kid in keys and new_kid in keys, "JWKS overlap not exposed")
         security.retire_key(old_kid)
-        keys = await verify_samples(
+        keys = await verify_rotation_samples(
+            http,
+            tmp_path,
+            language,
             "after_retirement",
-            [("rotation.old", old, "invalid_token"), ("rotation.new", new, "ok")],
+            after_retirement,
         )
         require(old_kid not in keys and new_kid in keys, "JWKS retirement not exposed")

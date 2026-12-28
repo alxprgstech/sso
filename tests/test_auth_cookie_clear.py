@@ -7,6 +7,7 @@ from app.core.cookies import (
     get_cookie_name,
     get_oidc_interaction_cookie_name,
     set_auth_cookie,
+    set_oidc_interaction_cookie,
 )
 from fastapi import Request, Response
 
@@ -60,29 +61,37 @@ def test_clear_cookie_matches_set_attributes(
 
     set_response = Response()
     if mode == "interaction":
-        set_auth_cookie(
+        set_oidc_interaction_cookie(
             set_response,
             request,
             settings,
             "value",
             max_age=300,
-            cookie_name=cookie_name,
         )
     else:
         set_auth_cookie(set_response, request, settings, "value", max_age=3600)
-    set_header = set_response.headers["set-cookie"]
+    clear_response = Response()
+    if mode == "interaction":
+        clear_auth_cookie(clear_response, request, settings, cookie_name)
+    else:
+        clear_auth_cookie(clear_response, request, settings)
+    set_attrs = assert_set_cookie(set_response, cookie_name, expected_secure)
+    assert_expired_cookie(clear_response, cookie_name, expected_secure, set_attrs)
+
+
+def assert_set_cookie(response, cookie_name, expected_secure):
+    set_header = response.headers["set-cookie"]
     set_attrs = _attributes(set_header)
     assert set_attrs.get("secure", False) is expected_secure
     assert {"path", "httponly", "samesite", "max-age"} <= set_attrs.keys()
     assert "domain" not in set_attrs
     assert set_header.startswith(f"{cookie_name}=")
 
-    clear_response = Response()
-    if mode == "interaction":
-        clear_auth_cookie(clear_response, request, settings, cookie_name)
-    else:
-        clear_auth_cookie(clear_response, request, settings)
-    clear_header = clear_response.headers["set-cookie"]
+    return set_attrs
+
+
+def assert_expired_cookie(response, cookie_name, expected_secure, set_attrs):
+    clear_header = response.headers["set-cookie"]
     clear_attrs = _attributes(clear_header)
     assert clear_header.startswith(f"{cookie_name}=")
     assert str(clear_attrs["max-age"]) == "0"

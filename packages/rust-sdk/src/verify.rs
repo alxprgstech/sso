@@ -123,20 +123,21 @@ fn opt_int(v: &Value, key: &str) -> Result<Option<u64>, SsoError> {
         .map(|x| x.as_u64().ok_or_else(invalid))
         .transpose()
 }
-pub(crate) fn claims(
+// These claims are read only after the RS256 signature and the library's
+// issuer/audience/required-claim checks have succeeded.
+fn authenticated_claims(
     token: &SecretString,
     key: &DecodingKey,
     issuer: &str,
     aud: &Audience,
-    kind: &str,
-) -> Result<(IdentityClaims, Value), SsoError> {
+) -> Result<Value, SsoError> {
     let mut val = Validation::new(Algorithm::RS256);
     val.validate_nbf = true;
     val.leeway = 0;
     val.set_audience(&[aud.as_str()]);
     val.set_issuer(&[issuer]);
     val.set_required_spec_claims(&["aud", "exp", "iss", "sub"]);
-    let v = decode::<Value>(token.expose(), key, &val)
+    let authenticated = decode::<Value>(token.expose(), key, &val)
         .map_err(|e| {
             if matches!(e.kind(), ErrorKind::ExpiredSignature) {
                 SsoError::TokenExpired
@@ -145,11 +146,21 @@ pub(crate) fn claims(
             }
         })?
         .claims;
+    Ok(authenticated)
+}
+
+struct TemporalClaims {
+    iat: u64,
+    exp: u64,
+    auth_time: Option<u64>,
+}
+
+fn temporal_claims(v: &Value, kind: &str) -> Result<TemporalClaims, SsoError> {
     let now = now()?;
     let iat = v["iat"].as_u64().ok_or_else(invalid)?;
     let exp = v["exp"].as_u64().ok_or_else(invalid)?;
-    let auth_time = opt_int(&v, "auth_time")?;
-    let nbf = opt_int(&v, "nbf")?;
+    let auth_time = opt_int(v, "auth_time")?;
+    let nbf = opt_int(v, "nbf")?;
     if v["token_use"] != kind
         || iat > now
         || exp <= iat
@@ -161,29 +172,47 @@ pub(crate) fn claims(
     if exp <= now {
         return Err(SsoError::TokenExpired);
     }
-    if kind == "id_token" {
-        let mut ac = BTreeSet::new();
-        if let Some(s) = v["aud"].as_str() {
-            ac.insert(s);
-        } else {
-            let a = v["aud"].as_array().ok_or_else(invalid)?;
-            if a.is_empty() || a.len() > 10 {
-                return Err(invalid());
-            }
-            for x in a {
-                if !ac.insert(bounded(x, 255)?) {
-                    return Err(invalid());
-                }
-            }
-        }
-        if !ac.contains(aud.as_str())
-            || (ac.len() > 1 || v.get("azp").is_some()) && v["azp"] != aud.as_str()
-        {
+    Ok(TemporalClaims {
+        iat,
+        exp,
+        auth_time,
+    })
+}
+
+fn id_audiences(v: &Value) -> Result<BTreeSet<&str>, SsoError> {
+    let mut audiences = BTreeSet::new();
+    if let Some(s) = v.as_str() {
+        audiences.insert(s);
+        return Ok(audiences);
+    }
+    let entries = v
+        .as_array()
+        .filter(|a| !a.is_empty() && a.len() <= 10)
+        .ok_or_else(invalid)?;
+    for entry in entries {
+        if !audiences.insert(bounded(entry, 255)?) {
             return Err(invalid());
         }
-    } else if v["aud"] != aud.as_str() {
+    }
+    Ok(audiences)
+}
+
+// Access tokens and hosted proofs must have one exact string audience. Only
+// ID tokens permit the OIDC audience-array / authorized-party contract.
+fn validate_audience(v: &Value, aud: &Audience, kind: &str) -> Result<(), SsoError> {
+    if kind != "id_token" {
+        return (v["aud"] == aud.as_str()).then_some(()).ok_or_else(invalid);
+    }
+    let audiences = id_audiences(&v["aud"])?;
+    if !audiences.contains(aud.as_str())
+        || (audiences.len() > 1 || v.get("azp").is_some()) && v["azp"] != aud.as_str()
+    {
         return Err(invalid());
     }
+    Ok(())
+}
+
+fn claim_roles(v: &Value) -> Result<Vec<String>, SsoError> {
     let mut roles = Vec::new();
     if let Some(r) = v.get("roles") {
         let a = r
@@ -194,6 +223,10 @@ pub(crate) fn claims(
             roles.push(bounded(role, 64)?.to_owned());
         }
     }
+    Ok(roles)
+}
+
+fn claim_methods(v: &Value) -> Result<BTreeSet<String>, SsoError> {
     let mut amr = BTreeSet::new();
     if let Some(raw) = v.get("amr") {
         let a = raw
@@ -207,7 +240,11 @@ pub(crate) fn claims(
             }
         }
     }
-    let acr = opt_string(&v, "acr", 255)?;
+    Ok(amr)
+}
+
+fn claim_assurance(v: &Value, kind: &str) -> Result<Option<String>, SsoError> {
+    let acr = opt_string(v, "acr", 255)?;
     if kind != "external_step_up_proof"
         && acr
             .as_deref()
@@ -215,6 +252,26 @@ pub(crate) fn claims(
     {
         return Err(invalid());
     }
+    Ok(acr)
+}
+
+pub(crate) fn claims(
+    token: &SecretString,
+    key: &DecodingKey,
+    issuer: &str,
+    aud: &Audience,
+    kind: &str,
+) -> Result<(IdentityClaims, Value), SsoError> {
+    let v = authenticated_claims(token, key, issuer, aud)?;
+    let TemporalClaims {
+        iat,
+        exp,
+        auth_time,
+    } = temporal_claims(&v, kind)?;
+    validate_audience(&v, aud, kind)?;
+    let roles = claim_roles(&v)?;
+    let amr = claim_methods(&v)?;
+    let acr = claim_assurance(&v, kind)?;
     opt_string(&v, "nonce", 255)?;
     opt_string(&v, "jti", 255)?;
     Ok((
@@ -292,4 +349,68 @@ pub(crate) fn valid_digest(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
+}
+
+#[cfg(test)]
+mod claims_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn audience_boundaries_and_authorized_party_are_unchanged() {
+        let aud = Audience::exact("rp").unwrap();
+        for v in [
+            json!({"aud": "rp"}),
+            json!({"aud": ["rp"]}),
+            json!({"aud": ["rp", "other"], "azp": "rp"}),
+        ] {
+            assert!(validate_audience(&v, &aud, "id_token").is_ok());
+        }
+        for v in [
+            json!({"aud": ["rp", "rp"], "azp": "rp"}),
+            json!({"aud": ["rp", "other"]}),
+            json!({"aud": ["rp"], "azp": "other"}),
+            json!({"aud": "rp", "azp": null}),
+            json!({"aud": []}),
+            json!({"aud": ["other"]}),
+        ] {
+            assert_eq!(
+                validate_audience(&v, &aud, "id_token"),
+                Err(SsoError::InvalidToken)
+            );
+        }
+        for kind in ["access_token", "external_step_up_proof"] {
+            assert!(validate_audience(&json!({"aud":"rp"}), &aud, kind).is_ok());
+            assert_eq!(
+                validate_audience(&json!({"aud":["rp"]}), &aud, kind),
+                Err(SsoError::InvalidToken)
+            );
+        }
+    }
+
+    #[test]
+    fn claim_method_and_role_cardinality_remains_strict() {
+        assert!(claim_methods(&json!({})).unwrap().is_empty());
+        for v in [
+            json!({"amr": []}),
+            json!({"amr":["pwd","pwd"]}),
+            json!({"amr":["other"]}),
+            json!({"amr":null}),
+        ] {
+            assert_eq!(claim_methods(&v), Err(SsoError::InvalidToken));
+        }
+        assert_eq!(
+            claim_methods(&json!({"amr":["pwd","otp"]})).unwrap().len(),
+            2
+        );
+        assert!(claim_roles(&json!({"roles":[]})).unwrap().is_empty());
+        assert_eq!(
+            claim_roles(&json!({"roles": vec!["role"; 101]})),
+            Err(SsoError::InvalidToken)
+        );
+        assert_eq!(
+            claim_roles(&json!({"roles": [null]})),
+            Err(SsoError::InvalidToken)
+        );
+    }
 }

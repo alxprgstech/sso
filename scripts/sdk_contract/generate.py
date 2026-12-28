@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -42,79 +43,104 @@ def public_key(private_key: Any, kid: str) -> dict[str, str]:
     }
 
 
-def generate(now: int | None = None) -> dict[str, Any]:
-    now = int(time.time()) if now is None else now
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    secondary = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    unsupported = ec.generate_private_key(ec.SECP256R1())
-    kid = "fixture-v1"
+@dataclass(frozen=True)
+class _FixtureKeys:
+    published: Any
+    unpublished: Any
+    other_algorithm: Any
+    kid: str = "fixture-v1"
+
+    @classmethod
+    def create(cls) -> _FixtureKeys:
+        return cls(
+            rsa.generate_private_key(public_exponent=65537, key_size=2048),
+            rsa.generate_private_key(public_exponent=65537, key_size=2048),
+            ec.generate_private_key(ec.SECP256R1()),
+        )
+
+    def sign(self, claims: dict, variant: str | None) -> str:
+        signer, algorithm, key_id = self.published, "RS256", self.kid
+        if variant == "other-algorithm":
+            signer, algorithm = self.other_algorithm, "ES256"
+        elif variant == "unpublished":
+            signer, key_id = self.unpublished, "retired-fixture"
+        return jwt.encode(claims, signer, algorithm=algorithm, headers={"kid": key_id})
+
+
+def _claims_and_bindings(entry: dict, now: int) -> tuple[dict, dict]:
+    kind = entry["kind"]
+    claims = {
+        "iss": ISSUER,
+        "sub": SUBJECT,
+        "aud": AUDIENCE,
+        "iat": now - 15,
+        "exp": now + 900,
+        "auth_time": now - 65,
+        "token_use": USES[kind],
+        "jti": "synthetic-token-id",
+        "amr": ["pwd"],
+        "acr": "urn:alxprgs:acr:pwd",
+        "security_revision": 1,
+    }
+    bindings = {}
+    if kind == "access":
+        claims["scope"] = "openid profile"
+    else:
+        claims["nonce"] = NONCE
+        bindings["nonce"] = NONCE
+    if kind == "step_up":
+        claims.update(
+            transaction_id="00000000-0000-4000-8000-000000000002",
+            action=ACTION,
+            payload_hash=DIGEST,
+            acr="reauth_basic",
+        )
+        bindings.update(
+            subject=SUBJECT,
+            action=ACTION,
+            payload_hash=DIGEST,
+            assurance="reauth_basic",
+        )
+    bindings.update(entry.get("bindings", {}))
+    claims.update(entry.get("claims", {}))
+    claims.update({k: now + v for k, v in entry.get("times", {}).items()})
+    for field in entry.get("omit", []):
+        del claims[field]
+    return claims, bindings
+
+
+def _generate_cases(definitions: dict, keys: _FixtureKeys, now: int) -> list[dict]:
     result = []
-    definitions = read("cases.json")
     seen: set[str] = set()
     for entry in definitions["cases"]:
         name = entry["name"]
         if name in seen:
             raise ValueError(f"duplicate vector {name}")
         seen.add(name)
-        kind = entry["kind"]
-        claims = {
-            "iss": ISSUER,
-            "sub": SUBJECT,
-            "aud": AUDIENCE,
-            "iat": now - 15,
-            "exp": now + 900,
-            "auth_time": now - 65,
-            "token_use": USES[kind],
-            "jti": "synthetic-token-id",
-            "amr": ["pwd"],
-            "acr": "urn:alxprgs:acr:pwd",
-            "security_revision": 1,
-        }
-        bindings = {}
-        if kind == "access":
-            claims["scope"] = "openid profile"
-        else:
-            claims["nonce"] = NONCE
-            bindings["nonce"] = NONCE
-        if kind == "step_up":
-            claims.update(
-                transaction_id="00000000-0000-4000-8000-000000000002",
-                action=ACTION,
-                payload_hash=DIGEST,
-                acr="reauth_basic",
-            )
-            bindings.update(
-                subject=SUBJECT,
-                action=ACTION,
-                payload_hash=DIGEST,
-                assurance="reauth_basic",
-            )
-        bindings.update(entry.get("bindings", {}))
-        claims.update(entry.get("claims", {}))
-        claims.update({k: now + v for k, v in entry.get("times", {}).items()})
-        for field in entry.get("omit", []):
-            del claims[field]
-        signer, algorithm, key_id = key, "RS256", kid
-        if entry.get("key") == "other-algorithm":
-            signer, algorithm = unsupported, "ES256"
-        elif entry.get("key") == "unpublished":
-            signer, key_id = secondary, "retired-fixture"
+        claims, bindings = _claims_and_bindings(entry, now)
         result.append(
             {
                 "name": name,
-                "kind": kind,
-                "token": jwt.encode(claims, signer, algorithm=algorithm, headers={"kid": key_id}),
+                "kind": entry["kind"],
+                "token": keys.sign(claims, entry.get("key")),
                 "bindings": bindings,
                 "expected": entry["expected"],
             }
         )
+    return result
+
+
+def generate(now: int | None = None) -> dict[str, Any]:
+    now = int(time.time()) if now is None else now
+    keys = _FixtureKeys.create()
+    definitions = read("cases.json")
     return {
         "version": definitions["version"],
         "issuer": ISSUER,
         "audience": AUDIENCE,
         "now": now,
-        "jwks": {"keys": [public_key(key, kid)]},
-        "cases": result,
+        "jwks": {"keys": [public_key(keys.published, keys.kid)]},
+        "cases": _generate_cases(definitions, keys, now),
     }
 
 

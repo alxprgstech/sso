@@ -15,7 +15,7 @@ from app.core.client_auth import extract_client_credentials
 from app.core.cookies import (
     clear_auth_cookie,
     get_oidc_interaction_cookie_name,
-    set_auth_cookie,
+    set_oidc_interaction_cookie,
 )
 from app.core.exceptions import AuthenticationException, OAuthErrorException
 from app.core.rate_limit import get_client_ip
@@ -189,13 +189,12 @@ async def authorize(
             },
             300,
         )
-        set_auth_cookie(
+        set_oidc_interaction_cookie(
             result,
             request,
             settings,
             interaction,
             max_age=300,
-            cookie_name=flow_cookie,
         )
         return result
 

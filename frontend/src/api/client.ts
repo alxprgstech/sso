@@ -101,6 +101,62 @@ function readStoredGrant(): StoredSessionGrant | null {
   }
 }
 
+interface PreparedRequest {
+  headers: Headers;
+  method: string;
+  sessionRead: boolean;
+}
+
+function jsonRequestHeaders(options: RequestInit): Headers {
+  const headers = new Headers(options.headers || {});
+  headers.set("Accept", "application/json");
+  if (options.body && typeof options.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  return headers;
+}
+
+function retryFromHeader(response: Response): number | undefined {
+  const value = Number(response.headers.get("Retry-After"));
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+type ErrorResponseBody = Awaited<ReturnType<Response["json"]>>;
+
+function responseErrorMessage(data: ErrorResponseBody, fallback: string): string {
+  return data.detail?.detail || data.detail || data.error_description || data.error || fallback;
+}
+
+function responseErrorCode(data: ErrorResponseBody, fallback: string): string {
+  return data.error || data.detail?.error || fallback;
+}
+
+function retryFromBody(data: ErrorResponseBody): number | undefined {
+  const value = data.retry_after ?? data.detail?.retry_after;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+async function parseApiError(endpoint: string, response: Response): Promise<ApiErrorInit> {
+  let message = `Ошибка HTTP ${response.status}`;
+  let code = response.status < 500 ? "request_rejected" : "server_unavailable";
+  let retryAfter: number | undefined;
+  try {
+    const errorData = await response.json();
+    code = responseErrorCode(errorData, code);
+    message = responseErrorMessage(errorData, message);
+    retryAfter = retryFromBody(errorData);
+  } catch {
+    // The fallback still describes a non-JSON HTTP error.
+  }
+  return {
+    message,
+    status: response.status,
+    code,
+    route: canonicalRoute(endpoint),
+    retryAfter: retryAfter ?? retryFromHeader(response),
+  };
+}
+
 class ApiClient {
   private csrfToken: string | null = null;
   private sessionReadGrant: StoredSessionGrant | null = null;
@@ -244,16 +300,8 @@ class ApiClient {
     return this.request("/api/v1/auth/account-deletion", { method: action === "request" ? "POST" : "DELETE", body: JSON.stringify({ authorization }) });
   }
 
-  private async request<T>(endpoint: string, options: RequestInit = {}, allowReauthentication = true): Promise<T> {
-    let generation = this.sessionGeneration;
-    const headers = new Headers(options.headers || {});
-    headers.set("Accept", "application/json");
-
-    if (options.body && typeof options.body === "string" && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/json");
-    }
-
-    // Добавление CSRF заголовка для мутирующих запросов
+  private prepareRequest(endpoint: string, options: RequestInit) {
+    const headers = jsonRequestHeaders(options);
     const method = options.method?.toUpperCase() || "GET";
     const sessionRead = method === "GET" && endpoint === "/api/v1/auth/sessions";
     if (sessionRead && !headers.has("X-Reauthentication")) {
@@ -263,83 +311,57 @@ class ApiClient {
     if (["POST", "PUT", "DELETE", "PATCH"].includes(method) && this.csrfToken) {
       headers.set("X-CSRF-Token", this.csrfToken);
     }
+    return { headers, method, sessionRead };
+  }
 
-    const response = await fetch(endpoint, {
-      ...options,
-      headers,
-      credentials: "include", // Использование host-only защищенных cookies
-    });
-
-    // Обновляем CSRF токен, если сервер прислал его в заголовке
+  private acceptResponseSession(generation: number, endpoint: string, response: Response): number {
     this.assertSameSession(generation, endpoint);
     const newCsrf = response.headers.get("X-CSRF-Token");
-    if (newCsrf && newCsrf !== this.csrfToken) {
-      // On initial reload, keep the tab's grant; a known session transition
-      // invalidates both stored and still-pending authorizations.
-      if (this.csrfToken !== null) this.clearSessionReadGrant();
-      this.csrfToken = newCsrf;
-      generation = this.sessionGeneration;
-    }
+    if (!newCsrf || newCsrf === this.csrfToken) return generation;
+    // On initial reload, keep the tab's grant; a known session transition
+    // invalidates both stored and still-pending authorizations.
+    if (this.csrfToken !== null) this.clearSessionReadGrant();
+    this.csrfToken = newCsrf;
+    return this.sessionGeneration;
+  }
 
-    if (!response.ok) {
-      let errorMessage = `Ошибка HTTP ${response.status}`;
-      let errorCode = response.status < 500 ? "request_rejected" : "server_unavailable";
-      let retryAfter: number | undefined;
-      try {
-        const errorData = await response.json();
-        errorCode = errorData.error || errorData.detail?.error || errorCode;
-        errorMessage = errorData.detail?.detail || errorData.detail || errorData.error_description || errorData.error || errorMessage;
-        const bodyRetry = errorData.retry_after ?? errorData.detail?.retry_after;
-        if (typeof bodyRetry === "number" && Number.isFinite(bodyRetry)) retryAfter = bodyRetry;
-      } catch {
-        // Игнорируем ошибку парсинга JSON
-      }
-      if (retryAfter === undefined) {
-        const headerRetry = Number(response.headers.get("Retry-After"));
-        if (Number.isFinite(headerRetry) && headerRetry > 0) retryAfter = headerRetry;
-      }
-      if (errorCode === "reauthentication_required" && allowReauthentication && this.reauthenticationHandler) {
-        const digest = await requestDigest(typeof options.body === "string" ? options.body : "");
-        // A rejected grant is stale, expired or bound to an old revision.
-        this.assertSameSession(generation, endpoint);
-        if (sessionRead) this.forgetSessionReadGrant();
-        const action = `${method} ${endpoint}`;
-        let proofRequest = sessionRead
-          ? this.pendingReadProofs.get(`${action}\u0000${digest}`)
-          : undefined;
-        if (!proofRequest) {
-          proofRequest = this.reauthenticationHandler(action, digest);
-          if (sessionRead) {
-            // Concurrent identical reads share one prompt; mutations never do,
-            // because each one-use write proof authorises exactly one request.
-            const key = `${action}\u0000${digest}`;
-            this.pendingReadProofs.set(key, proofRequest);
-            const forget = () => {
-              if (this.pendingReadProofs.get(key) === proofRequest) this.pendingReadProofs.delete(key);
-            };
-            proofRequest.then(forget, forget);
-          }
-        }
-        const proof = await proofRequest;
-        this.assertSameSession(generation, endpoint);
-        if (sessionRead) this.rememberSessionReadGrant(proof);
-        headers.set("X-Reauthentication", proof.authorization);
-        return this.request<T>(endpoint, { ...options, headers }, false);
-      }
-      throw new ApiError({
-        message: errorMessage,
-        status: response.status,
-        code: errorCode,
-        route: canonicalRoute(endpoint),
-        retryAfter,
-      });
-    }
+  private requestReadProof(key: string, authorize: () => Promise<SecurityAuthorization>) {
+    const pending = this.pendingReadProofs.get(key);
+    if (pending) return pending;
+    const proofRequest = authorize();
+    this.pendingReadProofs.set(key, proofRequest);
+    const forget = () => {
+      if (this.pendingReadProofs.get(key) === proofRequest) this.pendingReadProofs.delete(key);
+    };
+    proofRequest.then(forget, forget);
+    return proofRequest;
+  }
 
-    // Если 204 No Content
-    if (response.status === 204) {
-      return {} as T;
-    }
+  private async reauthenticateRequest<T>(
+    endpoint: string, options: RequestInit, context: PreparedRequest,
+    generation: number, failure: ApiErrorInit,
+  ): Promise<T> {
+    const digest = await requestDigest(typeof options.body === "string" ? options.body : "");
+    this.assertSameSession(generation, endpoint);
+    // Use the currently registered UI, never a handler detached while the
+    // digest was pending. A rejected grant must not survive the next prompt.
+    if (context.sessionRead) this.forgetSessionReadGrant();
+    const handler = this.reauthenticationHandler;
+    if (!handler) throw new ApiError(failure);
+    const action = `${context.method} ${endpoint}`;
+    const authorize = () => handler.call(this, action, digest);
+    // Concurrent identical reads share a prompt; one-use write proofs never do.
+    const proof = await (context.sessionRead
+      ? this.requestReadProof(`${action}\u0000${digest}`, authorize)
+      : authorize());
+    this.assertSameSession(generation, endpoint);
+    if (context.sessionRead) this.rememberSessionReadGrant(proof);
+    context.headers.set("X-Reauthentication", proof.authorization);
+    return this.request<T>(endpoint, { ...options, headers: context.headers }, false);
+  }
 
+  private async readPayload<T>(endpoint: string, response: Response, generation: number): Promise<T> {
+    if (response.status === 204) return {} as T;
     try {
       const payload: unknown = await response.json();
       if (!payload || typeof payload !== "object") throw new Error("Invalid JSON contract");
@@ -355,6 +377,23 @@ class ApiClient {
         route: canonicalRoute(endpoint),
       });
     }
+  }
+
+  private async request<T>(endpoint: string, options: RequestInit = {}, allowReauthentication = true): Promise<T> {
+    const generation = this.sessionGeneration;
+    const context = this.prepareRequest(endpoint, options);
+    const response = await fetch(endpoint, {
+      ...options,
+      headers: context.headers,
+      credentials: "include",
+    });
+    const responseGeneration = this.acceptResponseSession(generation, endpoint, response);
+    if (response.ok) return this.readPayload<T>(endpoint, response, responseGeneration);
+    const failure = await parseApiError(endpoint, response);
+    if (failure.code === "reauthentication_required" && allowReauthentication && this.reauthenticationHandler) {
+      return this.reauthenticateRequest<T>(endpoint, options, context, responseGeneration, failure);
+    }
+    throw new ApiError(failure);
   }
 
   // --- Auth & Capabilities ---

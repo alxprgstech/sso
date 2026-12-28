@@ -25,85 +25,23 @@ type Fixture = {
 function buildFixture(): { fixture: Fixture; tempDir: string } {
   const python = process.env.PYTHON_BIN || "python";
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sso-cookie-e2e-"));
-  const script = String.raw`
-import datetime
-import json
-import pathlib
-import sys
-
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509 import IPAddress
-from cryptography.x509.oid import NameOID
-from fastapi import Request, Response
-from app.config import Settings
-from app.core.cookies import clear_auth_cookie, set_auth_cookie
-
-out_dir = pathlib.Path(sys.argv[1])
-key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
-now = datetime.datetime.now(datetime.timezone.utc)
-cert = (
-    x509.CertificateBuilder()
-    .subject_name(subject)
-    .issuer_name(issuer)
-    .public_key(key.public_key())
-    .serial_number(x509.random_serial_number())
-    .not_valid_before(now - datetime.timedelta(minutes=5))
-    .not_valid_after(now + datetime.timedelta(hours=1))
-    .add_extension(x509.SubjectAlternativeName([IPAddress(__import__("ipaddress").ip_address("127.0.0.1"))]), critical=False)
-    .sign(key, hashes.SHA256())
-)
-(out_dir / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-(out_dir / "key.pem").write_bytes(
-    key.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.TraditionalOpenSSL,
-        serialization.NoEncryption(),
-    )
-)
-
-def request(scheme: str) -> Request:
-    return Request({"type": "http", "scheme": scheme, "path": "/", "headers": [(b"host", b"127.0.0.1")]})
-
-dev = Settings(_env_file=None)
-secure_settings = Settings(_env_file=None)
-secure_request = request("https")
-dev_request = request("http")
-
-def set_header(req, settings, value, name=None, max_age=3600):
-    response = Response()
-    set_auth_cookie(response, req, settings, value, max_age=max_age, cookie_name=name)
-    return response.headers["set-cookie"]
-
-def clear_header(req, settings, name=None):
-    response = Response()
-    clear_auth_cookie(response, req, settings, name)
-    return response.headers["set-cookie"]
-
-manifest = {
-    "cert": str(out_dir / "cert.pem"),
-    "key": str(out_dir / "key.pem"),
-    "secureSetSession": set_header(secure_request, secure_settings, "secure-session"),
-    "secureClearSession": clear_header(secure_request, secure_settings),
-    "secureSetInteraction": set_header(
-        secure_request, secure_settings, "secure-interaction", name="__Host-oidc_interaction", max_age=300
-    ),
-    "secureClearInteraction": clear_header(
-        secure_request, secure_settings, name="__Host-oidc_interaction"
-    ),
-    "devSetSession": set_header(dev_request, dev, "dev-session"),
-    "devClearSession": clear_header(dev_request, dev),
-}
-print(json.dumps(manifest))
-`;
-  const output = execFileSync(python, ["-c", script, tempDir], {
+  const output = execFileSync(python, [path.join(root, "frontend/e2e/helpers/auth_cookie_fixture.py"), tempDir], {
     cwd: root,
     env: { ...process.env, PYTHONPATH: path.join(root, "backend") },
     encoding: "utf8",
   });
   return { fixture: JSON.parse(output.trim().split("\n").pop()!) as Fixture, tempDir };
+}
+
+function cookieHandler(headers: ReadonlyMap<string, string>): http.RequestListener {
+  return (request, response) => {
+    const header = headers.get(request.url || "/");
+    response.writeHead(header ? 200 : 404, {
+      "Content-Type": "text/html; charset=utf-8",
+      ...(header ? { "Set-Cookie": header } : {}),
+    });
+    response.end("<!doctype html><title>cookie fixture</title>ok");
+  };
 }
 
 test.describe("auth cookie deletion in a real browser", () => {
@@ -118,39 +56,18 @@ test.describe("auth cookie deletion in a real browser", () => {
     ({ fixture, tempDir } = buildFixture());
     httpsServer = https.createServer(
       { cert: fs.readFileSync(fixture.cert), key: fs.readFileSync(fixture.key) },
-      (request, response) => {
-        const route = request.url || "/";
-        const header =
-          route === "/secure/login"
-            ? fixture.secureSetSession
-            : route === "/secure/logout" || route === "/secure/oidc/logout"
-              ? fixture.secureClearSession
-              : route === "/secure/oidc/interaction"
-                ? fixture.secureSetInteraction
-                : route === "/secure/oidc/complete"
-                  ? fixture.secureClearInteraction
-                  : undefined;
-        response.writeHead(header ? 200 : 404, {
-          "Content-Type": "text/html; charset=utf-8",
-          ...(header ? { "Set-Cookie": header } : {}),
-        });
-        response.end("<!doctype html><title>cookie fixture</title>ok");
-      },
+      cookieHandler(new Map([
+        ["/secure/login", fixture.secureSetSession],
+        ["/secure/logout", fixture.secureClearSession],
+        ["/secure/oidc/logout", fixture.secureClearSession],
+        ["/secure/oidc/interaction", fixture.secureSetInteraction],
+        ["/secure/oidc/complete", fixture.secureClearInteraction],
+      ])),
     );
-    httpServer = http.createServer((request, response) => {
-      const route = request.url || "/";
-      const header =
-        route === "/dev/login"
-          ? fixture.devSetSession
-          : route === "/dev/logout"
-            ? fixture.devClearSession
-            : undefined;
-      response.writeHead(header ? 200 : 404, {
-        "Content-Type": "text/html; charset=utf-8",
-        ...(header ? { "Set-Cookie": header } : {}),
-      });
-      response.end("<!doctype html><title>cookie fixture</title>ok");
-    });
+    httpServer = http.createServer(cookieHandler(new Map([
+      ["/dev/login", fixture.devSetSession],
+      ["/dev/logout", fixture.devClearSession],
+    ])));
     await new Promise<void>((resolve) => httpsServer.listen(0, "127.0.0.1", resolve));
     await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
     httpsBase = `https://127.0.0.1:${(httpsServer.address() as { port: number }).port}`;

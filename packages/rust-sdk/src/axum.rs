@@ -3,7 +3,7 @@ use super::{SsoClient, SsoError, UserClaims};
 use ::axum::{
     Json,
     extract::FromRequestParts,
-    http::{Request, StatusCode, header, request::Parts},
+    http::{HeaderMap, Request, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use serde_json::json;
@@ -96,6 +96,25 @@ impl AuthenticatedUser {
             .ok_or(Rejection(SsoError::Authorization))
     }
 }
+// Header syntax and duplicate rejection are independent of JWT validation.
+fn bearer_token(headers: &HeaderMap) -> Result<&str, Rejection> {
+    let mut headers = headers.get_all(header::AUTHORIZATION).iter();
+    let (scheme, token) = headers
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .ok_or(Rejection(SsoError::InvalidToken))?;
+    if headers.next().is_some()
+        || !scheme.eq_ignore_ascii_case("Bearer")
+        || token.is_empty()
+        || token.len() > 16384
+        || token.bytes().any(|c| c.is_ascii_whitespace())
+    {
+        return Err(Rejection(SsoError::InvalidToken));
+    }
+    Ok(token)
+}
+
 impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedUser {
     type Rejection = Rejection;
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
@@ -103,20 +122,7 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedUser {
             .extensions
             .get::<SsoClient>()
             .ok_or(Rejection(SsoError::Configuration))?;
-        let mut headers = parts.headers.get_all(header::AUTHORIZATION).iter();
-        let (scheme, token) = headers
-            .next()
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split_once(' '))
-            .ok_or(Rejection(SsoError::InvalidToken))?;
-        if headers.next().is_some()
-            || !scheme.eq_ignore_ascii_case("Bearer")
-            || token.is_empty()
-            || token.len() > 16384
-            || token.bytes().any(|c| c.is_ascii_whitespace())
-        {
-            return Err(Rejection(SsoError::InvalidToken));
-        }
+        let token = bearer_token(&parts.headers)?;
         client
             .validate_access_token(
                 &token.to_owned().into(),
@@ -147,6 +153,31 @@ mod tests {
             res.headers()[header::WWW_AUTHENTICATE],
             "Bearer error=\"invalid_token\""
         );
+    }
+    #[test]
+    fn bearer_header_rejects_duplicates_and_non_exact_syntax() {
+        for value in [
+            "Bearer ",
+            "Bearer  token",
+            "Bearer one two",
+            "Basic token",
+            "Bearer",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::AUTHORIZATION, value.parse().unwrap());
+            assert!(matches!(
+                bearer_token(&headers),
+                Err(Rejection(SsoError::InvalidToken))
+            ));
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, "bEaReR token".parse().unwrap());
+        assert!(matches!(bearer_token(&headers), Ok("token")));
+        headers.append(header::AUTHORIZATION, "Bearer token".parse().unwrap());
+        assert!(matches!(
+            bearer_token(&headers),
+            Err(Rejection(SsoError::InvalidToken))
+        ));
     }
     #[test]
     fn distinguishes_permissions_and_outage() {

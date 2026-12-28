@@ -348,3 +348,44 @@ it("honors the expiry of a grant cached in memory, not just session storage", as
   await api.getSessions();
   expect(sent).toEqual(["test-grant", null]);
 });
+
+it("does not recursively prompt when the single authorised retry still fails", async () => {
+  api.setCsrfToken("synthetic-csrf");
+  vi.stubGlobal("crypto", webcrypto);
+  const handler=vi.fn(async()=>proof("synthetic-one-use"));
+  api.setReauthenticationHandler(handler);
+  const fetchMock=vi.fn(async()=>new Response(JSON.stringify({error:"reauthentication_required"}),{status:401}));
+  vi.stubGlobal("fetch",fetchMock);
+  await expect(api.revokeOtherSessions()).rejects.toMatchObject({code:"reauthentication_required",status:401});
+  expect(handler).toHaveBeenCalledTimes(1);expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("propagates cancelled proof acquisition unchanged and permits a fresh read prompt",async()=>{
+  api.setCsrfToken("synthetic-csrf");
+  vi.stubGlobal("crypto",webcrypto);
+  const cancelled=new DOMException("cancelled","AbortError");
+  const handler=vi.fn().mockRejectedValueOnce(cancelled).mockResolvedValueOnce(proof("synthetic-after-cancel"));
+  api.setReauthenticationHandler(handler);
+  const fetchMock=vi.fn(async(_endpoint:string,options:RequestInit)=>new Headers(options.headers).has("X-Reauthentication")
+    ? new Response("[]") : new Response(JSON.stringify({error:"reauthentication_required"}),{status:401}));
+  vi.stubGlobal("fetch",fetchMock);
+  await expect(api.getSessions()).rejects.toBe(cancelled);expect(fetchMock).toHaveBeenCalledTimes(1);
+  await expect(api.getSessions()).resolves.toEqual([]);
+  expect(handler).toHaveBeenCalledTimes(2);expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it("does not prompt through a handler detached during digest calculation",async()=>{
+  api.setCsrfToken("synthetic-csrf");
+  const handler=vi.fn(async()=>proof("must-not-be-used"));
+  let finish!:(result:ArrayBuffer)=>void;
+  vi.stubGlobal("crypto",{subtle:{digest:vi.fn(()=>new Promise<ArrayBuffer>(resolve=>{finish=resolve;}))}});
+  api.setReauthenticationHandler(handler);
+  vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify({error:"reauthentication_required"}),{status:401})));
+  const result=api.getSessions();
+  const rejected=expect(result).rejects.toMatchObject({code:"reauthentication_required",status:401});
+  await vi.waitFor(()=>expect(finish).toBeTypeOf("function"));
+  api.setReauthenticationHandler(null);
+  finish(new ArrayBuffer(32));
+  await rejected;
+  expect(handler).not.toHaveBeenCalled();
+});

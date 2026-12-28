@@ -57,6 +57,7 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(
 ):
     assert canonical_email(legacy) == validate_email(legacy) == expected
     module = load_migration()
+    module._BATCH = 1  # force keyset pagination across collision candidates
     await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
     first = User(
         username="migration_case_one",
@@ -152,6 +153,19 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(
         == "pending@example.test"
     )
     assert await pg_session.scalar(text("SELECT to_regclass('uq_users_email_lower')")) is not None
+    locks = (
+        (
+            await pg_session.execute(
+                text(
+                    "SELECT relation::regclass::text FROM pg_locks "
+                    "WHERE pid = pg_backend_pid() AND mode = 'ShareRowExclusiveLock' AND granted"
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert {"users", "pending_registrations", "email_verification_tokens"} <= set(locks)
     with pytest.raises(Exception):
         await pg_session.execute(
             text(
@@ -217,3 +231,24 @@ async def test_migration_refuses_unqualified_cardinality_before_writing(pg_sessi
             )
         )
     ).scalars().all() == ["One@Example.Test", "Two@Example.Test"]
+
+
+async def test_migration_refuses_unicode_expansion_beyond_column_bound(pg_session):
+    module = load_migration()
+    await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
+    legacy = "\u0130" * 249 + "@a.co"
+    assert len(legacy) <= 255 < len(canonical_email(legacy))
+    pg_session.add(
+        User(username="migration_expansion", email=legacy, is_active=True, email_verified=True)
+    )
+    await pg_session.flush()
+    with pytest.raises(RuntimeError, match="length exceeds 255 characters") as caught:
+        await pg_session.run_sync(run_upgrade, module)
+    assert legacy not in str(caught.value) and "@a.co" not in str(caught.value)
+    assert (
+        await pg_session.scalar(
+            text("SELECT email FROM users WHERE username = 'migration_expansion'")
+        )
+        == legacy
+    )
+    assert await pg_session.scalar(text("SELECT to_regclass('uq_users_email_lower')")) is None

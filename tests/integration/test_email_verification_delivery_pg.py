@@ -80,25 +80,40 @@ def token_from_message(message) -> str:
     return match.group(1)
 
 
+class DeliveryFixture:
+    """One deterministic delivery endpoint, with explicit failure transitions."""
+
+    def __init__(self, monkeypatch, failure=None):
+        self.failure = failure
+        self.messages = []
+        monkeypatch.setattr(mfa_service, "deliver_message", self.deliver)
+
+    async def deliver(self, message, settings):
+        if self.failure:
+            raise SESEmailDeliveryError(self.failure)
+        self.messages.append(message)
+
+
+async def assert_delivery_counts(db, user_id, *, tokens, requested, failed):
+    assert await token_count(db, user_id) == tokens
+    assert await audit_count(db, "email_verification_requested", user_id) == requested
+    assert await audit_count(db, "email_delivery_failed", user_id) == failed
+
+
 async def test_authenticated_failure_returns_503_without_success_audit_or_token(
     pg_session, pg_client: httpx.AsyncClient, monkeypatch
 ):
     user = await add_verified_user(pg_session, "delivery_ad_1", "delivery_ad_1@example.test")
     headers = await login_headers(pg_client, user.username)
 
-    async def fail_delivery(message, settings):
-        raise SESEmailDeliveryError("temporary_unavailable")
-
-    monkeypatch.setattr(mfa_service, "deliver_message", fail_delivery)
+    DeliveryFixture(monkeypatch, "temporary_unavailable")
     response = await pg_client.post("/api/v1/mfa/email/request", headers=headers, json={})
     assert response.status_code == 503
     detail = response.json()["detail"]
     assert detail["error"] == "email_delivery_failed"
     assert "temporary_unavailable" not in response.text
     assert "отправлено" not in response.text.lower()
-    assert await token_count(pg_session, user.id) == 0
-    assert await audit_count(pg_session, "email_verification_requested", user.id) == 0
-    assert await audit_count(pg_session, "email_delivery_failed", user.id) == 1
+    await assert_delivery_counts(pg_session, user.id, tokens=0, requested=0, failed=1)
     details = (
         await pg_session.execute(
             text(
@@ -116,33 +131,23 @@ async def test_failed_resend_preserves_only_previous_valid_token(
 ):
     user = await add_verified_user(pg_session, "delivery_ad_2", "delivery_ad_2@example.test")
     headers = await login_headers(pg_client, user.username)
-    state = {"fail": True}
-    messages = []
-
-    async def controlled_delivery(message, settings):
-        if state["fail"]:
-            raise SESEmailDeliveryError("temporary_unavailable")
-        messages.append(message)
-
-    monkeypatch.setattr(mfa_service, "deliver_message", controlled_delivery)
+    delivery = DeliveryFixture(monkeypatch, "temporary_unavailable")
 
     first = await pg_client.post("/api/v1/mfa/email/request", headers=headers, json={})
     assert first.status_code == 503
     assert await token_count(pg_session, user.id) == 0
 
-    state["fail"] = False
+    delivery.failure = None
     delivered = await pg_client.post("/api/v1/mfa/email/request", headers=headers, json={})
     assert delivered.status_code == 200, delivered.json()
     assert "отправлено" in delivered.json()["message"]
     assert await token_count(pg_session, user.id) == 1
-    old_token = token_from_message(messages[-1])
+    old_token = token_from_message(delivery.messages[-1])
 
-    state["fail"] = True
+    delivery.failure = "temporary_unavailable"
     failed_resend = await pg_client.post("/api/v1/mfa/email/request", headers=headers, json={})
     assert failed_resend.status_code == 503
-    assert await token_count(pg_session, user.id) == 1
-    assert await audit_count(pg_session, "email_verification_requested", user.id) == 1
-    assert await audit_count(pg_session, "email_delivery_failed", user.id) == 2
+    await assert_delivery_counts(pg_session, user.id, tokens=1, requested=1, failed=2)
 
     confirmed = await pg_client.post("/api/v1/mfa/email/confirm", json={"token": old_token})
     assert confirmed.status_code == 200, confirmed.json()
@@ -153,10 +158,7 @@ async def test_public_failure_is_indistinguishable_from_unknown_address(
 ):
     user = await add_unverified_user(pg_session, "public_failure", "public_failure@example.test")
 
-    async def fail_delivery(message, settings):
-        raise SESEmailDeliveryError("access_denied")
-
-    monkeypatch.setattr(mfa_service, "deliver_message", fail_delivery)
+    DeliveryFixture(monkeypatch, "access_denied")
     existing = await pg_client.post("/api/v1/mfa/email/request", json={"email": user.email})
     unknown = await pg_client.post(
         "/api/v1/mfa/email/request", json={"email": "unknown_public@example.test"}
@@ -165,21 +167,14 @@ async def test_public_failure_is_indistinguishable_from_unknown_address(
     assert existing.json() == unknown.json()
     assert existing.json()["message"] == NEUTRAL_MESSAGE
     assert "отправлено" not in existing.json()["message"]
-    assert await token_count(pg_session, user.id) == 0
-    assert await audit_count(pg_session, "email_verification_requested", user.id) == 0
-    assert await audit_count(pg_session, "email_delivery_failed", user.id) == 1
+    await assert_delivery_counts(pg_session, user.id, tokens=0, requested=0, failed=1)
 
 
 async def test_public_success_uses_same_neutral_message_as_unknown(
     pg_session, pg_client: httpx.AsyncClient, monkeypatch
 ):
     user = await add_unverified_user(pg_session, "public_success", "public_success@example.test")
-    messages = []
-
-    async def accept_delivery(message, settings):
-        messages.append(message)
-
-    monkeypatch.setattr(mfa_service, "deliver_message", accept_delivery)
+    delivery = DeliveryFixture(monkeypatch)
     existing = await pg_client.post("/api/v1/mfa/email/request", json={"email": user.email})
     unknown = await pg_client.post(
         "/api/v1/mfa/email/request", json={"email": "unknown_public_ok@example.test"}
@@ -187,10 +182,8 @@ async def test_public_success_uses_same_neutral_message_as_unknown(
     assert existing.status_code == unknown.status_code == 200
     assert existing.json() == unknown.json()
     assert existing.json()["message"] == NEUTRAL_MESSAGE
-    assert len(messages) == 1
-    assert await token_count(pg_session, user.id) == 1
-    assert await audit_count(pg_session, "email_verification_requested", user.id) == 1
-    assert await audit_count(pg_session, "email_delivery_failed", user.id) == 0
+    assert len(delivery.messages) == 1
+    await assert_delivery_counts(pg_session, user.id, tokens=1, requested=1, failed=0)
 
 
 async def test_public_request_for_inactive_unverified_account_is_neutral(
@@ -199,17 +192,12 @@ async def test_public_request_for_inactive_unverified_account_is_neutral(
     user = await add_unverified_user(pg_session, "inactive_mail", "inactive_mail@example.test")
     user.is_active = False
     await pg_session.commit()
-    deliveries = []
-
-    async def record_delivery(message, settings):
-        deliveries.append(message)
-
-    monkeypatch.setattr(mfa_service, "deliver_message", record_delivery)
+    delivery = DeliveryFixture(monkeypatch)
     inactive = await pg_client.post("/api/v1/mfa/email/request", json={"email": user.email})
     missing = await pg_client.post(
         "/api/v1/mfa/email/request", json={"email": "missing@example.test"}
     )
     assert inactive.status_code == missing.status_code == 200
     assert inactive.json() == missing.json() == {"status": "ok", "message": NEUTRAL_MESSAGE}
-    assert not deliveries
+    assert not delivery.messages
     assert await token_count(pg_session, user.id) == 0

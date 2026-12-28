@@ -57,6 +57,45 @@ fn random() -> R<SecretString> {
     Ok(B64.encode(b).into())
 }
 
+fn valid_token_secret(token: &SecretString) -> bool {
+    !token.expose().is_empty() && token.expose().len() <= 16384
+}
+
+fn validate_token_secrets(tokens: &TokenSet) -> R<()> {
+    if !valid_token_secret(&tokens.access_token)
+        || tokens
+            .id_token
+            .as_ref()
+            .is_some_and(|x| !valid_token_secret(x))
+        || tokens
+            .refresh_token
+            .as_ref()
+            .is_some_and(|x| !valid_token_secret(x))
+    {
+        return Err(SsoError::Protocol);
+    }
+    Ok(())
+}
+
+fn decode_token_response(status: u16, body: &[u8]) -> R<TokenSet> {
+    if status != 200 {
+        return Err(SsoError::Protocol);
+    }
+    let tokens: TokenSet = serde_json::from_slice(body).map_err(|_| SsoError::Protocol)?;
+    if !tokens.token_type.eq_ignore_ascii_case("bearer") || tokens.expires_in == 0 {
+        return Err(SsoError::Protocol);
+    }
+    validate_token_secrets(&tokens)?;
+    if tokens
+        .scope
+        .as_deref()
+        .is_some_and(|value| Scope::parse(value).is_err())
+    {
+        return Err(SsoError::Protocol);
+    }
+    Ok(tokens)
+}
+
 /// Explicit issuer identity and independently configured HTTP transport. HTTPS by default.
 #[derive(Clone)]
 pub struct SsoConfig {
@@ -399,21 +438,7 @@ impl SsoClient {
     }
     async fn tokens(&self, req: RequestBuilder) -> R<TokenSet> {
         let (status, b) = self.request(req).await?;
-        if status != 200 {
-            return Err(SsoError::Protocol);
-        }
-        let s: TokenSet = serde_json::from_slice(&b).map_err(|_| SsoError::Protocol)?;
-        let bounded = |t: &SecretString| !t.expose().is_empty() && t.expose().len() <= 16384;
-        if !s.token_type.eq_ignore_ascii_case("bearer")
-            || s.expires_in == 0
-            || !bounded(&s.access_token)
-            || s.id_token.as_ref().is_some_and(|x| !bounded(x))
-            || s.refresh_token.as_ref().is_some_and(|x| !bounded(x))
-            || s.scope.as_deref().is_some_and(|v| Scope::parse(v).is_err())
-        {
-            return Err(SsoError::Protocol);
-        }
-        Ok(s)
+        decode_token_response(status, &b)
     }
     /// Consume a flow and exchange the code only after checking callback state. Verifies both tokens and requires nonce, freshness and the same subject.
     pub async fn exchange_code(

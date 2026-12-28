@@ -1,7 +1,7 @@
 // Real Chromium rendering of stage-3 audit flows with deterministic API fixtures.
 // Authentication, WebAuthn and provider delivery remain covered by PostgreSQL/API
 // tests and the existing full-stack Playwright suites.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,74 +102,60 @@ interface MockConfig {
   emailRequest?: () => { status?: number; json: unknown };
 }
 
-async function mockApi(page: Page, config: MockConfig) {
+type MockReply = { status?: number; json: unknown };
+type ApiHandler = (route: Route) => MockReply;
+
+function readHandlers(config: MockConfig): Record<string, ApiHandler> {
   let meCalls = 0;
-  await page.route("**/api/v1/**", async (route) => {
-    const request = route.request();
-    const pathname = new URL(request.url()).pathname;
-    const key = `${request.method()} ${pathname}`;
-    if (key === "GET /api/v1/auth/me") {
+  return {
+    "GET /api/v1/auth/me": () => {
       if (config.profiles.length === 0) {
-        return route.fulfill({ status: 401, json: { detail: "Not authenticated" } });
+        return { status: 401, json: { detail: "Not authenticated" } };
       }
       const index = Math.min(meCalls, config.profiles.length - 1);
       meCalls += 1;
-      return route.fulfill({ status: 200, json: config.profiles[index] });
-    }
-    if (key === "GET /api/v1/auth/capabilities") {
-      return route.fulfill({ status: 200, json: config.capabilities });
-    }
-    if (key === "GET /api/v1/legal/documents") {
-      return route.fulfill({ status: 200, json: documents });
-    }
-    if (key === "GET /api/v1/auth/telemetry-config") {
-      return route.fulfill({
-        status: 200,
-        json: { enabled: false, replay_enabled: false, environment: "production" },
-      });
-    }
-    if (key === "GET /api/v1/auth/sessions") {
-      return route.fulfill({ status: 200, json: [] });
-    }
-    if (key === "GET /api/v1/mfa/passkey/credentials") {
-      return route.fulfill({ status: 200, json: [] });
-    }
-    if (key === `GET /api/v1/step-up/requests/${TOKEN}`) {
-      return route.fulfill({ status: 200, json: config.stepUp });
-    }
-    if (key === `POST /api/v1/step-up/requests/${TOKEN}/verify`) {
-      const body = request.postDataJSON() as {
-        method: string;
-        password?: string;
-        code?: string;
-      };
-      const reply = config.verify?.(body) ?? {
-        status: 200,
-        json: { error: "unconfigured_verify" },
-      };
-      return route.fulfill({ status: reply.status ?? 200, json: reply.json });
-    }
-    if (key === `POST /api/v1/step-up/requests/${TOKEN}/deny`) {
-      return route.fulfill({ status: 200, json: { status: "denied" } });
-    }
-    if (key === "POST /api/v1/auth/change-password") {
-      return route.fulfill({
-        status: 200,
-        json: {
-          status: "ok",
-          requires_login: false,
-          message: "Пароль успешно изменён, остальные сессии отозваны",
-        },
-      });
-    }
-    if (key === "POST /api/v1/mfa/email/request") {
-      const reply = config.emailRequest?.() ?? {
-        status: 200,
-        json: { status: "ok", message: "Письмо отправлено" },
-      };
-      return route.fulfill({ status: reply.status ?? 200, json: reply.json });
-    }
-    if (key === "POST /api/v1/auth/register") {
+      return { status: 200, json: config.profiles[index] };
+    },
+    "GET /api/v1/auth/capabilities": () => ({ status: 200, json: config.capabilities }),
+    "GET /api/v1/legal/documents": () => ({ status: 200, json: documents }),
+    "GET /api/v1/auth/telemetry-config": () => ({
+      status: 200,
+      json: { enabled: false, replay_enabled: false, environment: "production" },
+    }),
+    "GET /api/v1/auth/sessions": () => ({ status: 200, json: [] }),
+    "GET /api/v1/mfa/passkey/credentials": () => ({ status: 200, json: [] }),
+    [`GET /api/v1/step-up/requests/${TOKEN}`]: () => ({ status: 200, json: config.stepUp }),
+  };
+}
+
+function stepUpHandlers(config: MockConfig): Record<string, ApiHandler> {
+  return {
+    [`POST /api/v1/step-up/requests/${TOKEN}/verify`]: (route) => {
+      const body = route.request().postDataJSON() as Parameters<NonNullable<MockConfig["verify"]>>[0];
+      return config.verify?.(body) ?? { status: 200, json: { error: "unconfigured_verify" } };
+    },
+    [`POST /api/v1/step-up/requests/${TOKEN}/deny`]: () => ({
+      status: 200, json: { status: "denied" },
+    }),
+    "POST /api/v1/auth/change-password": () => ({
+      status: 200,
+      json: {
+        status: "ok",
+        requires_login: false,
+        message: "Пароль успешно изменён, остальные сессии отозваны",
+      },
+    }),
+    "POST /api/v1/auth/logout": () => ({ status: 200, json: { status: "ok" } }),
+  };
+}
+
+function registrationHandlers(config: MockConfig): Record<string, ApiHandler> {
+  return {
+    "POST /api/v1/mfa/email/request": () => config.emailRequest?.() ?? {
+      status: 200,
+      json: { status: "ok", message: "Письмо отправлено" },
+    },
+    "POST /api/v1/auth/register": () => {
       const reply = config.register?.() ?? {
         status: 202,
         json: {
@@ -180,22 +166,30 @@ async function mockApi(page: Page, config: MockConfig) {
           request_details: { ip: "192.0.2.10", os: "Linux", browser: "Chromium" },
         },
       };
-      return route.fulfill({ status: reply.status ?? 202, json: reply.json });
-    }
-    if (key === "POST /api/v1/auth/register/resend") {
+      return { ...reply, status: reply.status ?? 202 };
+    },
+    "POST /api/v1/auth/register/resend": () => {
       const reply = config.registerResend?.() ?? {
-        status: 202,
-        json: { error: "unconfigured_resend" },
+        status: 202, json: { error: "unconfigured_resend" },
       };
-      return route.fulfill({ status: reply.status ?? 202, json: reply.json });
-    }
-    if (key === "POST /api/v1/auth/logout") {
-      return route.fulfill({ status: 200, json: { status: "ok" } });
-    }
-    return route.fulfill({
-      status: 500,
-      json: { detail: `Unconfigured stage-3 visual fixture: ${key}` },
-    });
+      return { ...reply, status: reply.status ?? 202 };
+    },
+  };
+}
+
+async function mockApi(page: Page, config: MockConfig) {
+  const handlers = new Map(Object.entries({
+    ...readHandlers(config),
+    ...stepUpHandlers(config),
+    ...registrationHandlers(config),
+  }));
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const key = `${request.method()} ${new URL(request.url()).pathname}`;
+    const reply = handlers.get(key)?.(route) ?? {
+      status: 500, json: { detail: `Unconfigured stage-3 visual fixture: ${key}` },
+    };
+    return route.fulfill({ status: reply.status ?? 200, json: reply.json });
   });
 }
 

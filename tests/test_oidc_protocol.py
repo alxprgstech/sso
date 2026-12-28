@@ -121,3 +121,8 @@ def test_canonical_scope_obeys_strict_signed_token_profile():
     # Invalid scope-token grammar is not made safe by a misconfigured client.
     with pytest.raises(OAuthErrorException):
         canonical_scope('open"id', 'open"id')
+    # Even explicitly allowed tokens cannot bypass the raw scope size bound.
+    assert canonical_scope("x" * 255, "x" * 255) == "x" * 255
+    with pytest.raises(OAuthErrorException) as exc_info:
+        canonical_scope("x" * 256, "x" * 256)
+    assert exc_info.value.error == "invalid_scope"
