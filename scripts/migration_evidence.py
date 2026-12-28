@@ -222,14 +222,28 @@ def _source_tree_digest(entries, ini_path: str) -> str:
     return complete.hexdigest()
 
 
-def _linear_history(rows, head: str) -> bool:
-    parents = {r["revision"]: r["parent"] for r in rows}
+def _walk_parent_chain(parents, head: str):
+    """Return reached revisions only when the chain terminates at a root."""
     seen = set()
     current = head
-    while current is not None and current in parents and current not in seen:
+    while current is not None:
+        if current not in parents:
+            return None
+        if current in seen:
+            return None
         seen.add(current)
         current = parents[current]
-    return bool(rows) and current is None and len(seen) == len(rows)
+    return seen
+
+
+def _linear_history(rows, head: str) -> bool:
+    parents = {r["revision"]: r["parent"] for r in rows}
+    seen = _walk_parent_chain(parents, head)
+    if seen is None:
+        return False
+    if not rows:
+        return False
+    return len(seen) == len(rows)
 
 
 @dataclass(frozen=True, slots=True)

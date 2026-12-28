@@ -385,26 +385,57 @@ mod challenge_tests {
         }
     }
 
+    struct LocatorFixture {
+        frontend: Url,
+        challenge: StepUpAction<'static>,
+        response: Value,
+    }
+
+    impl LocatorFixture {
+        fn new() -> Self {
+            let challenge = StepUpAction {
+                subject: "00000000-0000-0000-0000-000000000001",
+                action: "document.view",
+                payload_hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                assurance: "reauth_mfa",
+                description: "Read a document",
+                redirect_uri: "https://rp.example.test/callback",
+                ttl_seconds: 300,
+            };
+            let response = json!({"request_token":"token","authorization_url":"https://issuer.example.test/step-up/token",
+                "action":challenge.action,"payload_hash":challenge.payload_hash,"assurance":challenge.assurance});
+            Self {
+                frontend: Url::parse("https://issuer.example.test/").unwrap(),
+                challenge,
+                response,
+            }
+        }
+
+        fn assert_rejected(&self, field: &str, value: Value, expected: SsoError) {
+            let mut bad = self.response.clone();
+            bad[field] = value;
+            assert_eq!(
+                bound_step_up_url(&bad, &self.frontend, &self.challenge),
+                Err(expected)
+            );
+        }
+    }
+
     #[test]
-    fn response_locator_rejects_invalid_syntax_and_wrong_binding_separately() {
-        let frontend = Url::parse("https://issuer.example.test/").unwrap();
-        let digest = "a".repeat(64);
-        let challenge = StepUpAction {
-            subject: "00000000-0000-0000-0000-000000000001",
-            action: "document.view",
-            payload_hash: &digest,
-            assurance: "reauth_mfa",
-            description: "Read a document",
-            redirect_uri: "https://rp.example.test/callback",
-            ttl_seconds: 300,
-        };
+    fn response_locator_accepts_exact_binding() {
+        let fixture = LocatorFixture::new();
         assert_eq!(
-            validated_step_up_subject(&challenge).unwrap(),
-            challenge.subject
+            validated_step_up_subject(&fixture.challenge).unwrap(),
+            fixture.challenge.subject
         );
-        let good = json!({"request_token":"token","authorization_url":"https://issuer.example.test/step-up/token",
-            "action":challenge.action,"payload_hash":challenge.payload_hash,"assurance":challenge.assurance});
-        assert!(bound_step_up_url(&good, &frontend, &challenge).is_ok());
+        assert!(
+            bound_step_up_url(&fixture.response, &fixture.frontend, &fixture.challenge).is_ok()
+        );
+    }
+
+    #[test]
+    fn response_locator_rejects_invalid_syntax() {
+        let fixture = LocatorFixture::new();
         for (field, value) in [
             ("request_token", json!("bad/token")),
             ("authorization_url", json!("not a URL")),
@@ -417,13 +448,13 @@ mod challenge_tests {
                 json!("https://someone@issuer.example.test/step-up/token"),
             ),
         ] {
-            let mut bad = good.clone();
-            bad[field] = value;
-            assert_eq!(
-                bound_step_up_url(&bad, &frontend, &challenge),
-                Err(SsoError::Protocol)
-            );
+            fixture.assert_rejected(field, value, SsoError::Protocol);
         }
+    }
+
+    #[test]
+    fn response_locator_rejects_wrong_binding() {
+        let fixture = LocatorFixture::new();
         for (field, value) in [
             (
                 "authorization_url",
@@ -449,13 +480,12 @@ mod challenge_tests {
             ("payload_hash", json!("other")),
             ("assurance", json!("reauth_basic")),
         ] {
-            let mut bad = good.clone();
-            bad[field] = value;
-            assert_eq!(
-                bound_step_up_url(&bad, &frontend, &challenge),
-                Err(SsoError::StepUpBinding)
-            );
+            fixture.assert_rejected(field, value, SsoError::StepUpBinding);
         }
+    }
+
+    #[test]
+    fn challenge_description_rejects_invalid_content() {
         for description in ["", " trailing ", "invalid<script>", "with\nnewline"] {
             assert!(!valid_step_up_description(description));
         }

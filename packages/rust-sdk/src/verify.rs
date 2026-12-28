@@ -249,12 +249,15 @@ fn validate_audience(v: &Value, aud: &Audience, kind: &str) -> Result<(), SsoErr
         return (v["aud"] == aud.as_str()).then_some(()).ok_or_else(invalid);
     }
     let audiences = id_audiences(&v["aud"])?;
-    if !audiences.contains(aud.as_str())
-        || (audiences.len() > 1 || v.get("azp").is_some()) && v["azp"] != aud.as_str()
-    {
+    if !audiences.contains(aud.as_str()) {
         return Err(invalid());
     }
-    Ok(())
+    // A single audience without an authorized party is valid. Every multi-
+    // audience token, and every advertised azp, must bind to this exact RP.
+    if audiences.len() == 1 && v.get("azp").is_none() {
+        return Ok(());
+    }
+    (v["azp"] == aud.as_str()).then_some(()).ok_or_else(invalid)
 }
 
 fn claim_roles(v: &Value) -> Result<Vec<String>, SsoError> {
