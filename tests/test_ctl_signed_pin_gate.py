@@ -131,7 +131,7 @@ def export_receipt_inputs(tmp_path, monkeypatch):
         "project": "sso",
         "ctl_repository": "alxprgstech/ctl",
         "ctl_delivery_commit": trust.expected_main,
-        "ctl_version": "1.4.0",
+        "ctl_version": "1.4.1",
         "artifact_path": "dist/ssoctl",
         "installed_path": "/opt/alxprgs-sso/tools/ssoctl.py",
         "sha256": gate.digest(files["dist/ssoctl"]),
@@ -173,10 +173,13 @@ class ExportReceiptCase(NamedTuple):
     [
         ExportReceiptCase({}, None, True),
         ExportReceiptCase(
-            {"receipt": {"record": {"ctl_version": "0.0.0"}}}, "expected SSO 1.4.0 pin", False
+            {"receipt": {"record": {"ctl_version": "0.0.0"}}}, "expected SSO 1.4.1 pin", False
         ),
         ExportReceiptCase(
-            {"record": {"ctl_delivery_commit": "b" * 40}}, "expected SSO 1.4.0 pin", False
+            {"receipt": {"record": {"ctl_version": "1.4.0"}}}, "expected SSO 1.4.1 pin", False
+        ),
+        ExportReceiptCase(
+            {"record": {"ctl_delivery_commit": "b" * 40}}, "expected SSO 1.4.1 pin", False
         ),
         ExportReceiptCase(
             {"receipt": {"public_key_sha256": "2" * 64}}, "trust fingerprint mismatch", False

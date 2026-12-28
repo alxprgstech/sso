@@ -671,5 +671,6 @@ def test_operation_error_names_failing_command_without_child_output(monkeypatch)
     image = "sha256:" + "c" * 64
     with pytest.raises(ctl.OperationError) as failure:
         ctl.run("docker", "image", "inspect", image)
-    assert f"docker failed (docker image inspect {image})" in str(failure.value)
+    assert str(failure.value) == "docker failed; inspect privately on the server"
+    assert image not in str(failure.value)
     assert "PRIVATE-OUTPUT" not in str(failure.value)

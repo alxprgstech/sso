@@ -1,4 +1,4 @@
-"""Explicit candidate-only CTL 1.4.0 consumer scenarios; no production host.
+"""Explicit candidate-only CTL 1.4.1 consumer scenarios; no production host.
 
 The signed gate in scripts/check_ctl_signed_pin.py supplies the independently
 verified export. Direct invocation with a separately built unsigned candidate
@@ -9,6 +9,7 @@ There are no automatic skips for a missing candidate or non-Linux runner.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -64,7 +65,7 @@ def candidate(tmp_path_factory):
         pytest.fail("CTL consumer acceptance requires Linux POSIX filesystem semantics")
     data = required_candidate_path("SSO_CTL_CANDIDATE_ARTIFACT").read_bytes()
     record = json.loads(required_candidate_path("SSO_CTL_CANDIDATE_RECORD").read_bytes())
-    assert record["ctl_version"] == "1.4.0"
+    assert record["ctl_version"] == "1.4.1"
     assert record["target"] == "sso" and record["ctl_repository"] == "alxprgstech/ctl"
     assert hashlib.sha256(data).hexdigest() == record["sha256"]
     stage = tmp_path_factory.mktemp("consumer-entry")
@@ -234,10 +235,12 @@ def test_real_alx3_self_update_uses_isolated_state_and_path(host, candidate, mon
     installed, state = paths["ALX3_OPERATOR_PATH"], paths["ALX3_OPERATOR_STATE"]
     installed.parent.mkdir()
     state.mkdir()
-    previous = (DEPLOY / "operator/ssoctl.py").read_bytes()
-    old_record = json.loads((DEPLOY / "operator-provenance.json").read_bytes())
-    assert hashlib.sha256(previous).hexdigest() == old_record["sha256"]
-    assert old_record["ctl_version"] == "1.0.0" and previous != data
+    # Keep the actual old operator immutable even after the consumer pin advances.
+    previous = gzip.decompress((ROOT / "tests/fixtures/ctl-1.0.0/ssoctl.py.gz").read_bytes())
+    assert hashlib.sha256(previous).hexdigest() == (
+        "f66c7a77c1505361fc8c6eeaa231df12a497b06e5e94347dd0334f319375a11d"
+    )
+    assert previous != data
     installed.write_bytes(previous)
     installed.chmod(0o755)
     monkeypatch.setattr(ctl, "ROOT_UID", os.getuid())
