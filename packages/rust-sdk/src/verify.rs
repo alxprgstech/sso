@@ -303,14 +303,38 @@ fn claim_assurance(v: &Value, kind: &str) -> Result<Option<String>, SsoError> {
     Ok(acr)
 }
 
+// Only these three token families are accepted by the SDK. Keep the
+// expected issuer, audience and token use together in one trusted policy.
+pub(crate) enum TokenKind {
+    AccessToken,
+    IdToken,
+    StepUpProof,
+}
+
+impl TokenKind {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::AccessToken => "access_token",
+            Self::IdToken => "id_token",
+            Self::StepUpProof => "external_step_up_proof",
+        }
+    }
+}
+
+pub(crate) struct ClaimPolicy<'a> {
+    pub(crate) issuer: &'a str,
+    pub(crate) audience: &'a Audience,
+    pub(crate) kind: TokenKind,
+}
+
 pub(crate) fn claims(
     token: &SecretString,
     key: &DecodingKey,
-    issuer: &str,
-    aud: &Audience,
-    kind: &str,
+    policy: ClaimPolicy<'_>,
 ) -> Result<(IdentityClaims, Value), SsoError> {
-    let v = authenticated_claims(token, key, issuer, aud)?;
+    let aud = policy.audience;
+    let kind = policy.kind.as_str();
+    let v = authenticated_claims(token, key, policy.issuer, aud)?;
     let TemporalClaims {
         iat,
         exp,

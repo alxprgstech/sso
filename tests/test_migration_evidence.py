@@ -196,7 +196,7 @@ def test_checked_source_stream_preserves_transport_order_and_ignores_nonpython_b
     # Reverse the input to prove pathname-component ordering, not ls-tree order.
     entries = [(name, name, len(raw)) for name, raw in reversed(list(sources.items()))]
     monkeypatch.setattr(publisher, "_git", lambda _root, *args: sources[args[-1]])
-    rows, ini, digest = publisher._read_sources(None, app, prefix, ini_path, entries)
+    rows, ini, digest = publisher._SourceAccumulator(app, prefix, ini_path).read(None, entries)
     expected = hashlib.sha256()
     for name in sorted(sources, key=lambda value: tuple(value.split("/"))):
         if name.endswith(".py"):
@@ -217,7 +217,7 @@ def test_unsupported_revision_stops_stream_before_later_objects(monkeypatch):
 
     monkeypatch.setattr(publisher, "_git", read)
     entries = [("alembic/versions/1.py", "one", len(raw)), ("z/invalid", "later", len(raw))]
-    assert publisher._read_sources(None, "mp", "alembic", "alembic.ini", entries) is None
+    assert publisher._SourceAccumulator("mp", "alembic", "alembic.ini").read(None, entries) is None
     assert calls == ["one"]
 
 
@@ -231,4 +231,6 @@ def test_unsupported_revision_stops_stream_before_later_objects(monkeypatch):
 def test_checked_stream_refuses_size_and_path_even_for_nonpython(monkeypatch, name, size, reason):
     monkeypatch.setattr(publisher, "_git", lambda *_: b"x")
     with pytest.raises(ValueError, match=reason):
-        publisher._read_sources(None, "mp", "alembic", "alembic.ini", [(name, "blob", size)])
+        publisher._SourceAccumulator("mp", "alembic", "alembic.ini").read(
+            None, [(name, "blob", size)]
+        )

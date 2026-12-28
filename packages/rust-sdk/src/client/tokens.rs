@@ -200,15 +200,20 @@ impl SsoClient {
         &self,
         t: &SecretString,
         a: &Audience,
-        kind: &str,
+        kind: verify::TokenKind,
     ) -> R<(IdentityClaims, Value)> {
         let k = verify::kid(t)?;
         let key = self.key(&k).await?;
-        verify::claims(t, &key, &self.cfg().issuer, a, kind)
+        let policy = verify::ClaimPolicy {
+            issuer: &self.cfg().issuer,
+            audience: a,
+            kind,
+        };
+        verify::claims(t, &key, policy)
     }
     /// Verify signature, temporal claims, issuer, exact audience, token use, scope and assurance.
     pub async fn validate_access_token(&self, t: &SecretString, aud: &Audience) -> R<UserClaims> {
-        let (identity, v) = self.signed(t, aud, "access_token").await?;
+        let (identity, v) = self.signed(t, aud, verify::TokenKind::AccessToken).await?;
         Ok(UserClaims {
             identity,
             scope: Scope::parse(v["scope"].as_str().ok_or(SsoError::InvalidToken)?)?,
@@ -222,7 +227,7 @@ impl SsoClient {
         max_age: Option<u64>,
     ) -> R<IdTokenClaims> {
         let aud = Audience::exact(self.cfg().client_id.clone())?;
-        let (identity, v) = self.signed(t, &aud, "id_token").await?;
+        let (identity, v) = self.signed(t, &aud, verify::TokenKind::IdToken).await?;
         if nonce.is_some_and(|n| {
             !v["nonce"]
                 .as_str()
@@ -250,7 +255,7 @@ impl SsoClient {
     ) -> R<StepUpProofClaims> {
         let a = Audience::exact(&self.cfg().client_id)?;
         let (id, v) = self
-            .signed(t, &a, "external_step_up_proof")
+            .signed(t, &a, verify::TokenKind::StepUpProof)
             .await
             .map_err(|e| match e {
                 SsoError::InvalidToken => SsoError::StepUpBinding,

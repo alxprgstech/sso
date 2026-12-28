@@ -174,10 +174,12 @@ def _record_revision(rows, name: str, raw: bytes) -> bool:
 
 
 class _SourceAccumulator:
-    """Collect graph rows and hash the publisher-specific ordered source stream."""
+    """Read one publisher-specific source stream and collect its graph and digests."""
 
-    def __init__(self, app: str):
+    def __init__(self, app: str, prefix: str, ini_path: str):
         self.app = app
+        self.prefix = prefix
+        self.ini_path = ini_path
         self.separator = b"\0" if app == "mp" else b""
         self.published = hashlib.sha256()
         self.rows = []
@@ -204,14 +206,12 @@ class _SourceAccumulator:
             self.published.update(self.ini)
         return self.rows, self.ini, self.published.hexdigest()
 
-
-def _read_sources(root: Path, app: str, prefix: str, ini_path: str, entries):
-    """Stream only bounded, verified Git objects, in the transport digest order."""
-    sources = _SourceAccumulator(app)
-    for kind, name, raw in _checked_sources(root, prefix, ini_path, entries):
-        if not sources.accept(kind, name, raw):
-            return None
-    return sources.finish()
+    def read(self, root: Path, entries):
+        """Stream only bounded, verified Git objects, in the transport digest order."""
+        for kind, name, raw in _checked_sources(root, self.prefix, self.ini_path, entries):
+            if not self.accept(kind, name, raw):
+                return None
+        return self.finish()
 
 
 def _source_tree_digest(entries, ini_path: str) -> str:
@@ -294,7 +294,7 @@ def _qualify_source(root: Path, identity: _MigrationIdentity) -> dict:
     entries = _source_inventory(root, identity.commit, prefix, ini_path)
     if entries is None:
         return {"state": "not-qualified", "reason": "unsupported-source-inventory"}
-    sources = _read_sources(root, identity.app, prefix, ini_path, entries)
+    sources = _SourceAccumulator(identity.app, prefix, ini_path).read(root, entries)
     if sources is None:
         return {"state": "not-qualified", "reason": "unsupported-revision-metadata"}
     rows, ini, published_digest = sources
