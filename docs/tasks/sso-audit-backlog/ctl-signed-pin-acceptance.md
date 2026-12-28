@@ -72,7 +72,8 @@ JUnit-отчёта. Наличие только `receipt.json` (`SIGNED_PIN_EXPO
 
 После успешного signed gate и отдельного решения владельца: перенести **только**
 экспортированные `deploy/ec2/operator/ssoctl.py` и `operator-provenance.json`
-в отдельный consumer PR, согласовать прежние pin-specific assertions (версия,
+в существующую ветку SSO PR #74 отдельным коммитом без переписывания истории.
+Новый PR не создавать. Согласовать прежние pin-specific assertions (версия,
 command inventory, новые права/пути) с новой доставкой, повторить общий
 consumer/legacy EC2/ALX-3 тестовый набор и перепроверить delivery commit после
 любого rebase/squash. Не редактировать generated artifact вручную. Никакой
