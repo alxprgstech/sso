@@ -14,7 +14,8 @@ from app.services.admin_client_service import (
     AdminClientService,
     ClientRegistration,
     ClientRedirectUpdate,
-    RegistrationStepUp,
+    ClientStepUpRequest,
+    ClientStepUpUpdate,
 )
 from app.services.admin_user_service import (
     AdminUserService,
@@ -34,7 +35,6 @@ class AdminService:
 
     list_clients = staticmethod(AdminClientService.list_clients)
     rotate_client_secret = staticmethod(AdminClientService.rotate_client_secret)
-    update_client_step_up = staticmethod(AdminClientService.update_client_step_up)
     delete_client = staticmethod(AdminClientService.delete_client)
 
     @staticmethod
@@ -76,7 +76,7 @@ class AdminService:
         Секрет генерируется и возвращается ТОЛЬКО ОДИН РАЗ (USR-09).
         Внешнее step-up право по умолчанию выключено и включается отдельной политикой.
         """
-        policy = RegistrationStepUp(
+        policy = ClientStepUpRequest(
             enabled=step_up_enabled,
             assurance_levels=tuple(step_up_assurance_levels or ()),
             actions=tuple(step_up_actions or ()),
@@ -132,6 +132,27 @@ class AdminService:
             admin_user_id=admin_user_id,
         )
         return await AdminClientService.update_redirects(db, update)
+
+    @staticmethod
+    async def update_client_step_up(
+        db: AsyncSession,
+        client_id: str,
+        *,
+        enabled: bool,
+        assurance_levels: list[str],
+        actions: list[str],
+        max_ttl_seconds: int,
+        admin_user_id: uuid.UUID | None = None,
+    ) -> OIDCClient:
+        policy = ClientStepUpRequest(
+            enabled=enabled,
+            assurance_levels=tuple(assurance_levels),
+            actions=tuple(actions),
+            max_ttl_seconds=max_ttl_seconds,
+        )
+        return await AdminClientService.update_step_up(
+            db, ClientStepUpUpdate(client_id, policy, admin_user_id)
+        )
 
     @staticmethod
     async def list_audit_events(

@@ -202,13 +202,14 @@ def require_test_report(path: Path) -> None:
         raise GateError("Consumer test report contains a failed or skipped acceptance case")
 
 
-def export_and_test(trust: TrustedInput, output: Path) -> dict:
-    trust.require_main()
+def _require_export_destination(trust: TrustedInput, output: Path) -> None:
     if output.exists() or output.is_symlink():
         raise GateError("Choose a new output directory for the signed export")
     if output.resolve().is_relative_to(trust.checkout) or output.resolve().is_relative_to(ROOT):
         raise GateError("Signed export output must be outside both repositories")
-    env = clean_environment()
+
+
+def _run_trusted_exporter(trust: TrustedInput, output: Path, env: dict[str, str]) -> None:
     exporter = trust.checkout / "scripts/release-candidate.py"
     result = subprocess.run(
         [
@@ -236,8 +237,9 @@ def export_and_test(trust: TrustedInput, output: Path) -> dict:
     )
     if result.returncode:
         raise GateError("Trusted CTL export failed; no consumer acceptance was performed")
-    trust.require_main()
-    receipt = validate_export(trust, output)
+
+
+def _run_consumer_acceptance(output: Path, env: dict[str, str]) -> Path:
     env.update(
         {
             "SSO_CTL_CANDIDATE_ARTIFACT": str(output / "deploy/ec2/operator/ssoctl.py"),
@@ -265,10 +267,10 @@ def export_and_test(trust: TrustedInput, output: Path) -> dict:
     )
     if result.returncode:
         raise GateError("Signed export exists, but consumer acceptance failed; do not re-pin")
-    require_test_report(junit)
-    trust.require_main()
-    if validate_export(trust, output) != receipt:
-        raise GateError("Signed export changed during consumer acceptance")
+    return junit
+
+
+def _write_acceptance_report(output: Path, receipt: dict, junit: Path) -> dict:
     report = {
         "state": "SIGNED_CONSUMER_ACCEPTANCE_PASSED",
         "export_receipt": receipt,
@@ -280,6 +282,21 @@ def export_and_test(trust: TrustedInput, output: Path) -> dict:
         json.dump(report, stream, indent=2)
         stream.write("\n")
     return report
+
+
+def export_and_test(trust: TrustedInput, output: Path) -> dict:
+    trust.require_main()
+    _require_export_destination(trust, output)
+    env = clean_environment()
+    _run_trusted_exporter(trust, output, env)
+    trust.require_main()
+    receipt = validate_export(trust, output)
+    junit = _run_consumer_acceptance(output, env)
+    require_test_report(junit)
+    trust.require_main()
+    if validate_export(trust, output) != receipt:
+        raise GateError("Signed export changed during consumer acceptance")
+    return _write_acceptance_report(output, receipt, junit)
 
 
 def main() -> int:

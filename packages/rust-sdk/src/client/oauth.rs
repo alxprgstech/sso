@@ -56,13 +56,8 @@ impl SsoClient {
         redirect_uri: &str,
         scopes: &Scope,
     ) -> R<AuthorizationRequest> {
-        self.begin_authorization(AuthorizationOptions {
-            redirect_uri,
-            scopes,
-            prompt: None,
-            max_age: None,
-        })
-        .await
+        self.start_authorization_with_options(redirect_uri, scopes, None, None)
+            .await
     }
     /// Begin a flow with optional prompt ("login" or "none") and maximum
     /// authentication age. The same max_age is enforced when exchanging the code.

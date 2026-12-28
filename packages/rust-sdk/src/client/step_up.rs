@@ -281,10 +281,10 @@ fn valid_stored_step_up_path(path: &str) -> bool {
 fn stored_step_up_url(v: &Value, frontend: &Url) -> R<Url> {
     let fail = SsoError::StepUpBinding;
     let url = parse(stored_step_up_field(v, "url")?).map_err(|_| fail)?;
-    if url.origin() != frontend.origin()
-        || !valid_stored_step_up_path(url.path())
-        || url.query().is_some()
-    {
+    if url.origin() != frontend.origin() {
+        return Err(fail);
+    }
+    if !valid_stored_step_up_path(url.path()) || url.query().is_some() {
         return Err(fail);
     }
     Ok(url)

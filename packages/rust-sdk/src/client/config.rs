@@ -58,6 +58,7 @@ fn validate_client_id(id: &str) -> R<()> {
 // Both endpoint origins have passed the same strict origin/TLS policy before
 // constructing a configuration. The exact issuer claim stays separate.
 struct TrustedOrigins {
+    issuer_name: String,
     issuer: Url,
     transport: Url,
     local: bool,
@@ -65,9 +66,17 @@ struct TrustedOrigins {
 
 impl TrustedOrigins {
     fn parse(issuer: &str, transport: &str, local: bool) -> R<Self> {
+        let issuer_origin = host_url(issuer, local)?;
+        let transport = host_url(transport, local)?;
+        if issuer.len() > 255 {
+            return Err(SsoError::Configuration);
+        }
+        // Keep the exact signed claim together with its validated origin.
+        // Never reconstruct it from URL normalization.
         Ok(Self {
-            issuer: host_url(issuer, local)?,
-            transport: host_url(transport, local)?,
+            issuer_name: issuer.to_owned(),
+            issuer: issuer_origin,
+            transport,
             local,
         })
     }
@@ -76,27 +85,16 @@ impl TrustedOrigins {
 impl SsoConfig {
     /// Production configuration. Issuer and audience are never inferred from untrusted input.
     pub fn new(issuer: &str, client_id: &str) -> R<Self> {
-        Self::build(
-            issuer,
-            client_id,
-            TrustedOrigins::parse(issuer, issuer, false)?,
-        )
+        Self::build(client_id, TrustedOrigins::parse(issuer, issuer, false)?)
     }
     /// Explicit local profile; HTTP is accepted only for loopback. The expected issuer stays pinned.
     pub fn local(issuer: &str, transport: &str, client_id: &str) -> R<Self> {
-        Self::build(
-            issuer,
-            client_id,
-            TrustedOrigins::parse(issuer, transport, true)?,
-        )
+        Self::build(client_id, TrustedOrigins::parse(issuer, transport, true)?)
     }
-    fn build(issuer: &str, id: &str, origins: TrustedOrigins) -> R<Self> {
-        if issuer.len() > 255 {
-            return Err(SsoError::Configuration);
-        }
+    fn build(id: &str, origins: TrustedOrigins) -> R<Self> {
         validate_client_id(id)?;
         Ok(Self {
-            issuer: issuer.to_owned(),
+            issuer: origins.issuer_name,
             frontend: origins.issuer.clone(),
             origin: origins.issuer,
             transport: origins.transport,

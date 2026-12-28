@@ -132,7 +132,7 @@ async def _remove_confirmed_redirects(
 
 
 @dataclass(frozen=True, slots=True)
-class RegistrationStepUp:
+class ClientStepUpRequest:
     """Requested step-up policy; validation stays inside the service."""
 
     enabled: bool
@@ -150,7 +150,7 @@ class ClientRegistration:
     redirect_uris: tuple[str, ...]
     admin_user_id: uuid.UUID | None
     allowed_scopes: tuple[str, ...] | None
-    step_up: RegistrationStepUp
+    step_up: ClientStepUpRequest
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +160,15 @@ class ClientRedirectUpdate:
     client_id: str
     redirect_uris: tuple[str, ...]
     confirmed_removals: tuple[str, ...] | None
+    admin_user_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ClientStepUpUpdate:
+    """Target client and exact requested authorization policy."""
+
+    client_id: str
+    policy: ClientStepUpRequest
     admin_user_id: uuid.UUID | None
 
 
@@ -304,37 +313,31 @@ class AdminClientService:
         return client, raw_secret
 
     @staticmethod
-    async def update_client_step_up(
-        db: AsyncSession,
-        client_id: str,
-        *,
-        enabled: bool,
-        assurance_levels: list[str],
-        actions: list[str],
-        max_ttl_seconds: int,
-        admin_user_id: uuid.UUID | None = None,
-    ) -> OIDCClient:
+    async def update_step_up(db: AsyncSession, update: ClientStepUpUpdate) -> OIDCClient:
+        policy = update.policy
         client = await db.scalar(
             select(OIDCClient)
             .options(selectinload(OIDCClient.redirect_uris))
-            .where(OIDCClient.client_id == client_id)
+            .where(OIDCClient.client_id == update.client_id)
             .with_for_update()
         )
         if client is None:
             raise AuthorizationException("Клиент не найден")
-        _require_confidential_step_up(client.client_type, enabled)
-        _require_step_up_fields(enabled, assurance_levels, actions)
-        _require_step_up_ttl(max_ttl_seconds)
-        levels_value, actions_value = _normalize_step_up_values(assurance_levels, actions)
-        client.step_up_enabled = enabled
+        _require_confidential_step_up(client.client_type, policy.enabled)
+        _require_step_up_fields(policy.enabled, policy.assurance_levels, policy.actions)
+        _require_step_up_ttl(policy.max_ttl_seconds)
+        levels_value, actions_value = _normalize_step_up_values(
+            policy.assurance_levels, policy.actions
+        )
+        client.step_up_enabled = policy.enabled
         client.step_up_assurance_levels = levels_value
         client.step_up_actions = actions_value
-        client.step_up_max_ttl_seconds = max_ttl_seconds
+        client.step_up_max_ttl_seconds = policy.max_ttl_seconds
         await AuditService.log_event(
             db,
             event_type="oidc_client_step_up_policy_updated",
-            user_id=admin_user_id,
-            details={"client_id": client_id, "step_up_enabled": enabled},
+            user_id=update.admin_user_id,
+            details={"client_id": update.client_id, "step_up_enabled": policy.enabled},
         )
         return client
 

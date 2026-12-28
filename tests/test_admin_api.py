@@ -248,6 +248,20 @@ class FacadeSignatureCase(NamedTuple):
             "OIDCClient",
             keyword_only=("confirm_removed_redirect_uris", "admin_user_id"),
         ),
+        FacadeSignatureCase(
+            AdminService.update_client_step_up,
+            ("db", "client_id", "enabled", "assurance_levels", "actions", "max_ttl_seconds"),
+            {"admin_user_id": None},
+            ("AsyncSession", "str", "bool", "list[str]", "list[str]", "int", "uuid.UUID | None"),
+            "OIDCClient",
+            keyword_only=(
+                "enabled",
+                "assurance_levels",
+                "actions",
+                "max_ttl_seconds",
+                "admin_user_id",
+            ),
+        ),
     ],
 )
 def test_admin_facade_signatures_preserve_public_contract(case):
@@ -308,7 +322,7 @@ async def test_user_registration_facade_freezes_inputs_and_hides_password(monkey
 
 @pytest.mark.asyncio
 async def test_client_registration_facade_preserves_positional_arguments(monkeypatch):
-    from app.services.admin_client_service import AdminClientService, RegistrationStepUp
+    from app.services.admin_client_service import AdminClientService, ClientStepUpRequest
 
     create = AsyncMock(return_value=(MagicMock(spec=OIDCClient), uuid.uuid4().hex))
     monkeypatch.setattr(AdminClientService, "create", create)
@@ -326,7 +340,7 @@ async def test_client_registration_facade_preserves_positional_arguments(monkeyp
         "confidential",
         admin_id,
     )
-    assert registration.step_up == RegistrationStepUp(
+    assert registration.step_up == ClientStepUpRequest(
         True, ("reauth_mfa",), ("settings_change",), 90
     )
     for values in (redirects, scopes, levels, actions):
@@ -383,3 +397,29 @@ async def test_client_redirect_update_facade_freezes_both_exact_uri_lists(monkey
     assert update.client_id == "client_id" and update.admin_user_id == actor
     assert update.redirect_uris == ("https://rp.example.test/new",)
     assert update.confirmed_removals == ("https://rp.example.test/old",)
+
+
+@pytest.mark.asyncio
+async def test_step_up_update_facade_retains_exact_policy_snapshot(monkeypatch):
+    from app.services.admin_client_service import AdminClientService, ClientStepUpRequest
+
+    change = AsyncMock(return_value=MagicMock(spec=OIDCClient))
+    monkeypatch.setattr(AdminClientService, "update_step_up", change)
+    db, actor = AsyncMock(spec=AsyncSession), uuid.uuid4()
+    levels, actions = ["reauth_mfa"], ["settings_change"]
+    result = await AdminService.update_client_step_up(
+        db,
+        "client_id",
+        enabled=True,
+        assurance_levels=levels,
+        actions=actions,
+        max_ttl_seconds=90,
+        admin_user_id=actor,
+    )
+    assert result is change.return_value
+    observed_db, update = change.await_args.args
+    assert observed_db is db
+    levels.clear()
+    actions.clear()
+    assert update.client_id == "client_id" and update.admin_user_id == actor
+    assert update.policy == ClientStepUpRequest(True, ("reauth_mfa",), ("settings_change",), 90)

@@ -203,12 +203,15 @@ fn temporal_claims(v: &Value, kind: &str) -> Result<TemporalClaims, SsoError> {
     let exp = v["exp"].as_u64().ok_or_else(invalid)?;
     let auth_time = opt_int(v, "auth_time")?;
     let nbf = opt_int(v, "nbf")?;
-    if v["token_use"] != kind
-        || iat > now
-        || exp <= iat
-        || nbf.is_some_and(|x| x > now)
-        || auth_time.is_some_and(|x| x > iat)
-    {
+    if v["token_use"] != kind {
+        return Err(invalid());
+    }
+    // First establish the issuance interval, then constrain optional times.
+    // A malformed token never becomes a merely expired one.
+    if iat > now || exp <= iat {
+        return Err(invalid());
+    }
+    if nbf.is_some_and(|x| x > now) || auth_time.is_some_and(|x| x > iat) {
         return Err(invalid());
     }
     if exp <= now {
@@ -416,6 +419,35 @@ pub(crate) fn valid_digest(s: &str) -> bool {
 mod claims_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn temporal_validation_preserves_invalid_before_expired() {
+        let current = now().unwrap();
+        let expired = json!({
+            "token_use": "access_token",
+            "iat": current - 20,
+            "exp": current - 10,
+        });
+        assert!(matches!(
+            temporal_claims(&expired, "access_token"),
+            Err(SsoError::TokenExpired)
+        ));
+        let invalid_times = [
+            ("token_use", json!("id_token")),
+            ("iat", json!(current + 600)),
+            ("exp", json!(current - 20)),
+            ("nbf", json!(current + 600)),
+            ("auth_time", json!(current)),
+        ];
+        for (field, value) in invalid_times {
+            let mut malformed = expired.clone();
+            malformed[field] = value;
+            assert!(matches!(
+                temporal_claims(&malformed, "access_token"),
+                Err(SsoError::InvalidToken)
+            ));
+        }
+    }
 
     #[test]
     fn rsa_exponent_numeric_boundaries_preserve_wire_contract() {

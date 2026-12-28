@@ -101,27 +101,34 @@ def _literal_edge(blob: bytes):
     return _revision_pair(declarations)
 
 
+def _inventory_entry(entry: bytes) -> tuple[str, str, int] | None:
+    meta, name = entry.split(b"\t", 1)
+    mode, kind, oid, size = meta.split()
+    path = name.decode("utf-8")
+    if mode not in (b"100644", b"100755") or kind != b"blob":
+        return None
+    object_id = oid.decode()
+    if not HEX.fullmatch(object_id):
+        return None
+    object_size = int(size)
+    if object_size > 2 * 1024**2:
+        return None
+    return path, object_id, object_size
+
+
 def _source_inventory(root: Path, commit: str, prefix: str, ini_path: str):
     """Check Git modes, object sizes and cumulative inventory before reading blobs."""
     total = 0
     data = _git(root, "ls-tree", "-r", "-l", "-z", commit, "--", prefix, ini_path)
     entries = []
     for entry in data.rstrip(b"\0").split(b"\0"):
-        meta, name = entry.split(b"\t", 1)
-        mode, kind, oid, size = meta.split()
-        name = name.decode("utf-8")
-        if (
-            mode not in (b"100644", b"100755")
-            or kind != b"blob"
-            or not HEX.fullmatch(oid.decode())
-            or int(size) > 2 * 1024**2
-            or len(entries) >= 1024
-        ):
+        source = _inventory_entry(entry)
+        if source is None or len(entries) >= 1024:
             return None
-        total += int(size)
+        total += source[2]
         if total > 32 * 1024**2:
             return None
-        entries.append((name, oid.decode(), int(size)))
+        entries.append(source)
     return entries
 
 
