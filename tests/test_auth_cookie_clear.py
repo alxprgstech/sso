@@ -60,30 +60,23 @@ def profile(request) -> CookieProfile:
     return request.param
 
 
-def test_session_cookie_clear_matches_set_attributes(profile):
+@pytest.mark.parametrize("kind", ["session", "interaction"])
+def test_cookie_clear_matches_set_attributes(profile, kind):
     settings = _settings(profile.environment)
     request = _request(profile.scheme)
-    cookie_name = get_cookie_name(settings, request)
-    assert cookie_name == profile.session_name
     policy = AuthCookiePolicy(request, settings)
     set_response = Response()
-    set_auth_cookie(set_response, policy, "value", max_age=3600)
     clear_response = Response()
-    clear_auth_cookie(clear_response, request, settings)
-    set_attrs = assert_set_cookie(set_response, cookie_name, profile.secure)
-    assert_expired_cookie(clear_response, cookie_name, profile.secure, set_attrs)
-
-
-def test_interaction_cookie_clear_matches_set_attributes(profile):
-    settings = _settings(profile.environment)
-    request = _request(profile.scheme)
-    cookie_name = get_oidc_interaction_cookie_name(settings, request)
-    assert cookie_name == ("__Host-oidc_interaction" if profile.secure else "oidc_interaction")
-    policy = AuthCookiePolicy(request, settings)
-    set_response = Response()
-    set_oidc_interaction_cookie(set_response, policy, "value", max_age=300)
-    clear_response = Response()
-    clear_auth_cookie(clear_response, request, settings, cookie_name)
+    if kind == "interaction":
+        cookie_name = get_oidc_interaction_cookie_name(settings, request)
+        assert cookie_name == ("__Host-oidc_interaction" if profile.secure else "oidc_interaction")
+        set_oidc_interaction_cookie(set_response, policy, "value", max_age=300)
+        clear_auth_cookie(clear_response, request, settings, cookie_name)
+    else:
+        cookie_name = get_cookie_name(settings, request)
+        assert cookie_name == profile.session_name
+        set_auth_cookie(set_response, policy, "value", max_age=3600)
+        clear_auth_cookie(clear_response, request, settings)
     set_attrs = assert_set_cookie(set_response, cookie_name, profile.secure)
     assert_expired_cookie(clear_response, cookie_name, profile.secure, set_attrs)
 

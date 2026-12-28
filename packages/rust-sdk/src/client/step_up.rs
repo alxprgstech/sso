@@ -1,5 +1,13 @@
 //! Hosted challenge lifecycle and RP-owned storage.
-use super::*;
+use super::config::parse;
+use super::oauth::random;
+use super::{R, SsoClient, StepUpAction, StepUpRequest};
+use crate::{SecretString, SsoError, StepUpBinding, StepUpProofClaims, verify};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use url::Url;
+
 fn valid_step_up_description(description: &str) -> bool {
     !description.is_empty()
         && description.chars().count() <= 280
@@ -9,19 +17,27 @@ fn valid_step_up_description(description: &str) -> bool {
             .any(|c| c.is_control() || c == '<' || c == '>')
 }
 
+fn valid_action_binding(challenge: &StepUpAction<'_>) -> bool {
+    verify::valid_action(challenge.action) && verify::valid_digest(challenge.payload_hash)
+}
+
+fn supported_step_up_assurance(assurance: &str) -> bool {
+    matches!(
+        assurance,
+        "reauth_basic" | "reauth_mfa" | "reauth_strict" | "reauth_password_mfa"
+    )
+}
+
 // Validate the RP-owned challenge before generating or transmitting any
 // request credentials. UUID canonicalization remains part of this boundary.
 fn validated_step_up_subject(challenge: &StepUpAction<'_>) -> R<String> {
     let subject = uuid::Uuid::parse_str(challenge.subject)
         .map_err(|_| SsoError::Configuration)?
         .to_string();
-    if !verify::valid_action(challenge.action)
-        || !verify::valid_digest(challenge.payload_hash)
-        || !matches!(
-            challenge.assurance,
-            "reauth_basic" | "reauth_mfa" | "reauth_strict" | "reauth_password_mfa"
-        )
-        || !valid_step_up_description(challenge.description)
+    if !valid_action_binding(challenge) || !supported_step_up_assurance(challenge.assurance) {
+        return Err(SsoError::Configuration);
+    }
+    if !valid_step_up_description(challenge.description)
         || !(30..=300).contains(&challenge.ttl_seconds)
     {
         return Err(SsoError::Configuration);

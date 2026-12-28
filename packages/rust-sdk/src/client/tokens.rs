@@ -1,5 +1,63 @@
 //! Key cache and signed token entry points.
-use super::*;
+use super::{R, SsoClient};
+use crate::{
+    Audience, IdTokenClaims, IdentityClaims, Scope, SecretString, SsoError, StepUpBinding,
+    StepUpProofClaims, TokenSet, UserClaims, verify,
+};
+use jsonwebtoken::DecodingKey;
+use reqwest::RequestBuilder;
+use serde_json::Value;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub(super) struct Cache {
+    pub(super) keys: verify::Keys,
+    pub(super) updated: Option<Instant>,
+    pub(super) last_try: Option<Instant>,
+    pub(super) failed: Option<SsoError>,
+}
+fn valid_token_secret(token: &SecretString) -> bool {
+    !token.expose().is_empty() && token.expose().len() <= 16384
+}
+
+fn validate_token_secrets(tokens: &TokenSet) -> R<()> {
+    if !valid_token_secret(&tokens.access_token)
+        || tokens
+            .id_token
+            .as_ref()
+            .is_some_and(|x| !valid_token_secret(x))
+        || tokens
+            .refresh_token
+            .as_ref()
+            .is_some_and(|x| !valid_token_secret(x))
+    {
+        return Err(SsoError::Protocol);
+    }
+    Ok(())
+}
+
+pub(super) fn decode_token_response(status: u16, body: &[u8]) -> R<TokenSet> {
+    if status != 200 {
+        return Err(SsoError::Protocol);
+    }
+    let tokens: TokenSet = serde_json::from_slice(body).map_err(|_| SsoError::Protocol)?;
+    if !tokens.token_type.eq_ignore_ascii_case("bearer") || tokens.expires_in == 0 {
+        return Err(SsoError::Protocol);
+    }
+    validate_token_secrets(&tokens)?;
+    if tokens
+        .scope
+        .as_deref()
+        .is_some_and(|value| Scope::parse(value).is_err())
+    {
+        return Err(SsoError::Protocol);
+    }
+    Ok(tokens)
+}
+
 impl Cache {
     fn key_within(
         &self,
@@ -40,6 +98,10 @@ impl Cache {
 }
 
 impl SsoClient {
+    pub(super) async fn tokens(&self, req: RequestBuilder) -> R<TokenSet> {
+        let (status, b) = self.request(req).await?;
+        decode_token_response(status, &b)
+    }
     async fn cached(&self, kid: &str) -> Option<R<Arc<DecodingKey>>> {
         let c = self.0.cache.read().await;
         let age = c.updated.map(|t| t.elapsed());
@@ -122,16 +184,16 @@ impl SsoClient {
         stale_limit: Duration,
     ) -> R<Arc<DecodingKey>> {
         c.failed = Some(err);
-        if err == SsoError::Network
-            && c.updated.is_some_and(|t| t.elapsed() < stale_limit)
-            && let Some(k) = c.keys.get(kid)
-        {
-            return Ok(k.clone());
+        // Only a transport outage may keep the last verified set. A malformed
+        // or untrusted JWKS invalidates the entire cached generation.
+        if err == SsoError::Network {
+            let age = c.updated.map(|t| t.elapsed());
+            return c
+                .key_within(kid, age, stale_limit)
+                .ok_or(SsoError::JwksUnavailable);
         }
-        if err != SsoError::Network {
-            c.keys.clear();
-            c.updated = None
-        }
+        c.keys.clear();
+        c.updated = None;
         Err(SsoError::JwksUnavailable)
     }
 

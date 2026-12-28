@@ -36,20 +36,29 @@ def render(doc: Mapping[str, Any]) -> bytes:
     return ("\n".join(lines)).encode("utf-8")
 
 
-def _media_quality(params: list[str]) -> int:
-    q = 1000
-    seen_q = False
+def _quality_parameters(params: list[str]) -> list[str | None]:
+    declared = []
     for param in params:
         name, sep, value = param.strip().partition("=")
-        if name.strip() != "q":
-            continue
-        value = value.strip()
-        if seen_q or not sep or not _Q.fullmatch(value):
-            return 0
-        seen_q = True
-        whole, _, frac = value.partition(".")
-        q = int(whole) * 1000 + int(frac.ljust(3, "0"))
-    return q
+        if name.strip() == "q":
+            declared.append(value.strip() if sep else None)
+    return declared
+
+
+def _quality_score(value: str | None) -> int:
+    if value is None or not _Q.fullmatch(value):
+        return 0
+    whole, _, frac = value.partition(".")
+    return int(whole) * 1000 + int(frac.ljust(3, "0"))
+
+
+def _media_quality(params: list[str]) -> int:
+    declared = _quality_parameters(params)
+    if not declared:
+        return 1000
+    if len(declared) != 1:
+        return 0
+    return _quality_score(declared[0])
 
 
 def _accept_scores(accept: str) -> dict[str, int]:

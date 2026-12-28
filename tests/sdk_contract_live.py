@@ -293,14 +293,19 @@ async def step_up(session: StepUpSession, lang, params, db):
     require(expired.get("error") == "step_up_expired", f"{lang}: proof expiry")
 
 
+@pytest.fixture
+def guarded_lifecycle_provider(pg_client, monkeypatch, caplog):
+    # pg_client installs guarded production DB dependency, not an HTTP or crypto mock.
+    caplog.set_level("WARNING", logger="httpx")
+    return selected_lifecycle_provider(monkeypatch)
+
+
 @pytest.mark.parametrize("language", ["python", "rust"])
 @pytest.mark.parametrize("profile", ["public", "confidential"])
-async def test_live_sdk_lifecycle(pg_session, pg_client, monkeypatch, caplog, language, profile):
-    caplog.set_level("WARNING", logger="httpx")
-    # pg_client installs guarded production DB dependency, not an HTTP or crypto mock.
+async def test_live_sdk_lifecycle(pg_session, guarded_lifecycle_provider, language, profile):
     user, audience, secret, password = await seed(pg_session, profile)
     async with (
-        selected_lifecycle_provider(monkeypatch) as (base, issuer),
+        guarded_lifecycle_provider as (base, issuer),
         httpx.AsyncClient(base_url=base, follow_redirects=False, trust_env=False) as browser,
     ):
         params = dict(

@@ -70,14 +70,10 @@ async def test_session_revoke_audit_records_only_actual_deletions_pg(pg_session,
     )
     foreign_id = foreign_session.id
 
-    await verify_missing_and_foreign_session(
-        pg_session,
-        pg_client,
-        headers,
-        SessionAuditIdentity(user_id, foreign_id, current_session_id),
-    )
+    identity = SessionAuditIdentity(user_id, foreign_id, current_session_id)
+    await verify_missing_and_foreign_session(pg_session, pg_client, headers, identity)
     await verify_single_revocation(pg_session, pg_client, headers, user_id)
-    await verify_bulk_revocation(pg_session, pg_client, headers, user_id, current_session_id)
+    await verify_bulk_revocation(pg_session, pg_client, headers, identity)
     await verify_logout_revocation(pg_session, pg_client, headers)
 
 
@@ -145,7 +141,8 @@ async def verify_single_revocation(pg_session, pg_client, headers, user_id):
     assert await pg_session.get(Session, second_id) is None
 
 
-async def verify_bulk_revocation(pg_session, pg_client, headers, user_id, current_session_id):
+async def verify_bulk_revocation(pg_session, pg_client, headers, identity: SessionAuditIdentity):
+    user_id, current_session_id = identity.user_id, identity.current_session_id
     nobody = await authorized_request(
         pg_client,
         MutationRequest("DELETE", "/api/v1/auth/sessions"),

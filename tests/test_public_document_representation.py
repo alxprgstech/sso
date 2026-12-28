@@ -17,20 +17,23 @@ web = TestClient(app)
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("path", PATHS)
-def test_content_parity_conditional_and_anonymous_head(path):
-    doc = next(d for d in DOCUMENTS if d["path"] == path)
-    md = web.get(path + "?ai_mode=on")
+def _assert_document_body_parity(doc, md):
     assert md.content == render(doc)
     for field in ("version", "title", "status"):
         assert _plain(doc[field]) in md.text
     for paragraph in doc["paragraphs"]:
         assert _plain(paragraph) in md.text
+
+
+def _assert_document_headers(md):
     assert md.headers["content-type"] == "text/markdown; charset=utf-8"
     assert md.headers["etag"] == f'"md-{hashlib.sha256(md.content).hexdigest()}"'
     assert md.headers["vary"] == "Accept"
     assert md.headers["cache-control"] == "public, max-age=300, must-revalidate"
     assert md.headers["x-content-type-options"] == "nosniff"
+
+
+def _assert_conditional_and_anonymous_head(path, md):
     head = web.head(path, headers={"Accept": "text/markdown", "Cookie": "example=fixture"})
     assert head.content == b"" and head.status_code == 200 and head.headers == md.headers
     cached = web.get(
@@ -45,6 +48,15 @@ def test_content_parity_conditional_and_anonymous_head(path):
         ).status_code
         == 200
     )
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_content_parity_conditional_and_anonymous_head(path):
+    doc = next(d for d in DOCUMENTS if d["path"] == path)
+    md = web.get(path + "?ai_mode=on")
+    _assert_document_body_parity(doc, md)
+    _assert_document_headers(md)
+    _assert_conditional_and_anonymous_head(path, md)
 
 
 @pytest.mark.parametrize(

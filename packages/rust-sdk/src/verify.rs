@@ -322,32 +322,51 @@ pub(crate) fn claims(
         v,
     ))
 }
+// The issuer's assurance label must correspond to the precise authenticated
+// method set. These are sorted (BTreeSet) and never broadened by resemblance.
+fn proof_methods_match(id: &IdentityClaims, assurance: &str) -> bool {
+    let methods = id.amr.iter().map(String::as_str).collect::<Vec<_>>();
+    match assurance {
+        "reauth_basic" => matches!(&methods[..], ["pwd"] | ["hwk"]),
+        "reauth_mfa" => matches!(&methods[..], ["hwk"] | ["otp", "pwd"]),
+        "reauth_strict" => matches!(&methods[..], ["hwk", "pwd"]),
+        "reauth_password_mfa" => matches!(&methods[..], ["otp", "pwd"] | ["hwk", "pwd"]),
+        _ => false,
+    }
+}
+
+fn proof_identity_matches(id: &IdentityClaims, binding: &StepUpBinding) -> bool {
+    proof_methods_match(id, &binding.assurance)
+        && id.sub == binding.subject
+        && id.acr.as_deref() == Some(&binding.assurance)
+}
+
+// The proof is signed, but it still has to identify the RP-owned pending
+// action. Nonce comparison remains constant-time and is checked before use.
+fn proof_binding_matches(id: &IdentityClaims, v: &Value, b: &StepUpBinding) -> bool {
+    if !proof_identity_matches(id, b) {
+        return false;
+    }
+    if v["action"] != b.action || v["payload_hash"] != b.payload_hash {
+        return false;
+    }
+    if id.security_revision.is_none()
+        || !v["nonce"]
+            .as_str()
+            .is_some_and(|v| same(v, b.nonce.expose()))
+    {
+        return false;
+    }
+    valid_action(&b.action) && valid_digest(&b.payload_hash)
+}
+
 pub(crate) fn proof(
     id: IdentityClaims,
     v: &Value,
     b: &StepUpBinding,
 ) -> Result<StepUpProofClaims, SsoError> {
     let err = SsoError::StepUpBinding;
-    let methods = id.amr.iter().map(String::as_str).collect::<Vec<_>>();
-    let policy = match b.assurance.as_str() {
-        "reauth_basic" => matches!(&methods[..], ["pwd"] | ["hwk"]),
-        "reauth_mfa" => matches!(&methods[..], ["hwk"] | ["otp", "pwd"]),
-        "reauth_strict" => matches!(&methods[..], ["hwk", "pwd"]),
-        "reauth_password_mfa" => matches!(&methods[..], ["otp", "pwd"] | ["hwk", "pwd"]),
-        _ => false,
-    };
-    if !policy
-        || id.sub != b.subject
-        || id.acr.as_deref() != Some(&b.assurance)
-        || v["action"] != b.action
-        || v["payload_hash"] != b.payload_hash
-        || id.security_revision.is_none()
-        || !v["nonce"]
-            .as_str()
-            .is_some_and(|v| same(v, b.nonce.expose()))
-        || !valid_action(&b.action)
-        || !valid_digest(&b.payload_hash)
-    {
+    if !proof_binding_matches(&id, v, b) {
         return Err(err);
     }
     let auth_time = id.auth_time.ok_or(err)?;

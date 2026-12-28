@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete, func, or_, select
@@ -19,19 +21,31 @@ from app.services.audit_service import AuditService
 from app.services.security_state import invalidate_security_state, lock_user
 
 
-async def _protect_last_admin(
-    db: AsyncSession,
-    user: User,
-    is_active: bool | None,
-    is_superuser: bool | None,
-    roles: list[str] | None,
-) -> None:
+@dataclass(frozen=True, slots=True)
+class _AdminAccessChange:
+    """One immutable access transition for both invariant check and application.
+
+    None means unchanged; an empty role tuple explicitly removes every role.
+    """
+
+    is_active: bool | None
+    is_superuser: bool | None
+    roles: tuple[str, ...] | None
+
+    @property
+    def may_remove_admin(self) -> bool:
+        # Preserve the conservative guard even if another admin mechanism
+        # would remain (e.g. admin role after is_superuser is set to False).
+        return (
+            self.is_active is False
+            or self.is_superuser is False
+            or (self.roles is not None and ROLE_ADMIN not in self.roles)
+        )
+
+
+async def _protect_last_admin(db: AsyncSession, user: User, change: _AdminAccessChange) -> None:
     is_admin_now = user.is_superuser or any(role.name == ROLE_ADMIN for role in user.roles)
-    if not is_admin_now:
-        return
-    if is_active is False or is_superuser is False:
-        await ensure_not_last_admin(db, user.id)
-    elif roles is not None and ROLE_ADMIN not in roles:
+    if is_admin_now and change.may_remove_admin:
         await ensure_not_last_admin(db, user.id)
 
 
@@ -69,7 +83,7 @@ async def _change_email(
     return True
 
 
-async def _assign_roles(db: AsyncSession, user: User, role_names: list[str]) -> None:
+async def _assign_roles(db: AsyncSession, user: User, role_names: Sequence[str]) -> None:
     for name in set(role_names):
         role = (await db.execute(select(Role).where(Role.name == name))).scalar_one_or_none()
         if role is None:
@@ -83,7 +97,7 @@ async def _replace_roles(
     db: AsyncSession,
     user: User,
     current_admin: User,
-    roles: list[str] | None,
+    roles: Sequence[str] | None,
 ) -> bool:
     if roles is None:
         return False
@@ -305,25 +319,30 @@ class AdminUserService:
         if not user:
             raise AuthorizationException("Пользователь не найден")
 
-        await _protect_last_admin(db, user, is_active, is_superuser, roles)
+        change = _AdminAccessChange(
+            is_active=is_active,
+            is_superuser=is_superuser,
+            roles=None if roles is None else tuple(roles),
+        )
+        await _protect_last_admin(db, user, change)
 
         # Apply each requested modification in order; one final revocation
         # and commit cover every successful change and its audit evidence.
         must_revoke_sessions = await _change_email(db, user, current_admin, email)
 
-        if is_active is not None and is_active != user.is_active:
-            user.is_active = is_active
+        if change.is_active is not None and change.is_active != user.is_active:
+            user.is_active = change.is_active
             must_revoke_sessions = True
             await AuditService.log_event(
                 db,
                 commit=False,
-                event_type="user_blocked" if not is_active else "user_unblocked",
+                event_type="user_blocked" if not change.is_active else "user_unblocked",
                 user_id=current_admin.id,
                 details={"target_user_id": str(user.id)},
             )
 
-        if is_superuser is not None and is_superuser != user.is_superuser:
-            user.is_superuser = is_superuser
+        if change.is_superuser is not None and change.is_superuser != user.is_superuser:
+            user.is_superuser = change.is_superuser
             must_revoke_sessions = True
             await AuditService.log_event(
                 db,
@@ -333,7 +352,7 @@ class AdminUserService:
                 commit=False,
             )
 
-        must_revoke_sessions |= await _replace_roles(db, user, current_admin, roles)
+        must_revoke_sessions |= await _replace_roles(db, user, current_admin, change.roles)
         must_revoke_sessions |= await _reset_password(db, user, current_admin, new_password)
 
         if must_revoke_sessions:

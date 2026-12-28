@@ -127,29 +127,50 @@ def _revision_row(name: str, raw: bytes):
     }
 
 
-def _read_sources(root: Path, app: str, prefix: str, ini_path: str, entries):
-    published = hashlib.sha256()
-    rows = []
-    ini = None
+def _source_kind(name: str, prefix: str, ini_path: str) -> str:
+    if name == ini_path:
+        return "configuration"
+    if not name.startswith(prefix + "/"):
+        raise ValueError("unexpected migration source path")
+    if not name.endswith(".py"):
+        return "other"
+    return "revision" if name.startswith(prefix + "/versions/") else "python"
+
+
+def _checked_sources(root: Path, prefix: str, ini_path: str, entries):
     # pathlib.Path ordering used by both transport publishers compares path components.
     for name, oid, size in sorted(entries, key=lambda row: tuple(row[0].split("/"))):
         raw = _git(root, "cat-file", "blob", oid)
         if len(raw) != size:
             raise ValueError("incomplete Git object")
-        if name == ini_path:
+        yield _source_kind(name, prefix, ini_path), name, raw
+
+
+def _record_revision(rows, name: str, raw: bytes) -> bool:
+    try:
+        row = _revision_row(name, raw)
+    except (ValueError, KeyError, TypeError, SyntaxError, RecursionError):
+        return False
+    if row is not None:
+        rows.append(row)
+    return True
+
+
+def _read_sources(root: Path, app: str, prefix: str, ini_path: str, entries):
+    """Stream only bounded, verified Git objects, in the transport digest order."""
+    published = hashlib.sha256()
+    rows = []
+    ini = None
+    separator = b"\0" if app == "mp" else b""
+    for kind, name, raw in _checked_sources(root, prefix, ini_path, entries):
+        if kind == "configuration":
             ini = raw
             continue
-        if not name.startswith(prefix + "/"):
-            raise ValueError("unexpected migration source path")
-        if name.endswith(".py"):
-            published.update(name.encode() + (b"\0" if app == "mp" else b"") + raw)
-        if name.startswith(prefix + "/versions/") and name.endswith(".py"):
-            try:
-                row = _revision_row(name, raw)
-            except (ValueError, KeyError, TypeError, SyntaxError, RecursionError):
-                return None
-            if row is not None:
-                rows.append(row)
+        if kind == "other":
+            continue
+        published.update(name.encode() + separator + raw)
+        if kind == "revision" and not _record_revision(rows, name, raw):
+            return None
     if ini is None:
         raise ValueError("alembic.ini missing")
     if app == "mp":

@@ -53,6 +53,14 @@ async function assertCookieLifecycle(page: Page, lifecycle: CookieLifecycle) {
   expect((await page.context().cookies()).map((cookie) => cookie.name)).not.toContain(lifecycle.name);
 }
 
+function secureCookieLifecycles(base: string): CookieLifecycle[] {
+  return [
+    { setUrl: `${base}/secure/login`, clearUrl: `${base}/secure/logout`, name: "__Host-alx_session" },
+    { setUrl: `${base}/secure/login`, clearUrl: `${base}/secure/oidc/logout`, name: "__Host-alx_session" },
+    { setUrl: `${base}/secure/oidc/interaction`, clearUrl: `${base}/secure/oidc/complete`, name: "__Host-oidc_interaction" },
+  ];
+}
+
 test.describe("auth cookie deletion in a real browser", () => {
   let fixture: Fixture;
   let tempDir: string;
@@ -93,21 +101,11 @@ test.describe("auth cookie deletion in a real browser", () => {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     try {
       const page = await context.newPage();
-      await assertCookieLifecycle(page, {
-        setUrl: `${httpsBase}/secure/login`,
-        clearUrl: `${httpsBase}/secure/logout`,
-        name: "__Host-alx_session",
-      });
-      await assertCookieLifecycle(page, {
-        setUrl: `${httpsBase}/secure/login`,
-        clearUrl: `${httpsBase}/secure/oidc/logout`,
-        name: "__Host-alx_session",
-      });
-      await assertCookieLifecycle(page, {
-        setUrl: `${httpsBase}/secure/oidc/interaction`,
-        clearUrl: `${httpsBase}/secure/oidc/complete`,
-        name: "__Host-oidc_interaction",
-      });
+      for (const lifecycle of secureCookieLifecycles(httpsBase)) {
+        await test.step(`Clear ${lifecycle.name} via ${new URL(lifecycle.clearUrl).pathname}`, () =>
+          assertCookieLifecycle(page, lifecycle),
+        );
+      }
     } finally {
       await context.close();
     }

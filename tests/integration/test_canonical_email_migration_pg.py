@@ -71,7 +71,8 @@ async def _seed_legacy_pair(pg_session, legacy, expected):
     return second, verification
 
 
-async def _reject_user_collision(pg_session, module, second, legacy, expected):
+async def _reject_user_collision(pg_session, module, second, canonical_pair):
+    legacy, expected = canonical_pair
     with pytest.raises(RuntimeError, match="collision"):
         await pg_session.run_sync(run_upgrade, module)
 
@@ -190,7 +191,7 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(
     module._BATCH = 1  # force keyset pagination across collision candidates
     await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
     second, verification = await _seed_legacy_pair(pg_session, legacy, expected)
-    await _reject_user_collision(pg_session, module, second, legacy, expected)
+    await _reject_user_collision(pg_session, module, second, (legacy, expected))
     await _reject_pending_collision(pg_session, module, legacy)
     await pg_session.run_sync(run_upgrade, module)
     await _assert_normalized(pg_session, verification, expected)

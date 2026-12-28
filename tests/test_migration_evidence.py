@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+from scripts import migration_evidence as publisher
 from scripts.migration_evidence import CONFIG, _literal_edge, evidence
 
 
@@ -178,3 +179,56 @@ def test_literal_metadata_still_refuses_ambiguous_dynamic_or_unqualified_declara
 ):
     with pytest.raises(ValueError, match=message):
         _literal_edge(body)
+
+
+@pytest.mark.parametrize("app", ["mp", "sso"])
+def test_checked_source_stream_preserves_transport_order_and_ignores_nonpython_bytes(
+    monkeypatch, app
+):
+    prefix = CONFIG[app][0]
+    ini_path = prefix + ".ini"
+    sources = {
+        prefix + "/versions/1.py": b"revision='one'\ndown_revision=None\n",
+        prefix + "/env.py": b"# environment",
+        prefix + "/README": b"nonpython inventory is still read and size-checked",
+        ini_path: b"[alembic]\nscript_location=alembic\n",
+    }
+    # Reverse the input to prove pathname-component ordering, not ls-tree order.
+    entries = [(name, name, len(raw)) for name, raw in reversed(list(sources.items()))]
+    monkeypatch.setattr(publisher, "_git", lambda _root, *args: sources[args[-1]])
+    rows, ini, digest = publisher._read_sources(None, app, prefix, ini_path, entries)
+    expected = hashlib.sha256()
+    for name in sorted(sources, key=lambda value: tuple(value.split("/"))):
+        if name.endswith(".py"):
+            expected.update(name.encode() + (b"\0" if app == "mp" else b"") + sources[name])
+    if app == "mp":
+        expected.update(sources[ini_path])
+    assert digest == expected.hexdigest() and ini == sources[ini_path]
+    assert [row["revision"] for row in rows] == ["one"]
+
+
+def test_unsupported_revision_stops_stream_before_later_objects(monkeypatch):
+    raw = b"revision='one'\ndown_revision=('a','b')\n"
+    calls = []
+
+    def read(_root, *args):
+        calls.append(args[-1])
+        return raw
+
+    monkeypatch.setattr(publisher, "_git", read)
+    entries = [("alembic/versions/1.py", "one", len(raw)), ("z/invalid", "later", len(raw))]
+    assert publisher._read_sources(None, "mp", "alembic", "alembic.ini", entries) is None
+    assert calls == ["one"]
+
+
+@pytest.mark.parametrize(
+    ("name", "size", "reason"),
+    [
+        ("alembic/README", 2, "incomplete Git object"),
+        ("unknown/README", 1, "unexpected migration source path"),
+    ],
+)
+def test_checked_stream_refuses_size_and_path_even_for_nonpython(monkeypatch, name, size, reason):
+    monkeypatch.setattr(publisher, "_git", lambda *_: b"x")
+    with pytest.raises(ValueError, match=reason):
+        publisher._read_sources(None, "mp", "alembic", "alembic.ini", [(name, "blob", size)])
