@@ -68,12 +68,15 @@ fn validate_rsa_modulus(n: &str) -> Result<(), SsoError> {
 fn validate_rsa_exponent(e: &str) -> Result<(), SsoError> {
     let fail = SsoError::JwksUnavailable;
     let exponent = B64.decode(e).map_err(|_| fail)?;
-    if exponent.is_empty() || exponent.len() > 4 {
+    // A nonempty, minimally encoded unsigned 32-bit value.
+    if exponent.len() > 4 || exponent.first().is_none_or(|byte| *byte == 0) {
         return Err(fail);
     }
-    // Canonical positive, odd exponent strictly greater than one.
-    if exponent[0] == 0 || exponent.last().is_none_or(|b| b % 2 == 0) || exponent.as_slice() == [1]
-    {
+    // Check the numerical exponent rather than special-casing byte patterns.
+    let value = exponent
+        .iter()
+        .fold(0u32, |value, &byte| (value << 8) | u32::from(byte));
+    if value < 3 || value.is_multiple_of(2) {
         return Err(fail);
     }
     Ok(())
@@ -405,6 +408,32 @@ pub(crate) fn valid_digest(s: &str) -> bool {
 mod claims_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn rsa_exponent_numeric_boundaries_preserve_wire_contract() {
+        for encoded in [
+            vec![3],
+            vec![255],
+            vec![1, 1],
+            vec![1, 0, 1],
+            vec![128, 0, 0, 1],
+            vec![255; 4],
+        ] {
+            assert_eq!(validate_rsa_exponent(&B64.encode(encoded)), Ok(()));
+        }
+        for encoded in [
+            vec![0],
+            vec![0, 0, 0, 3],
+            vec![1, 0],
+            vec![255, 255, 255, 254],
+            vec![1, 0, 0, 0, 1],
+        ] {
+            assert_eq!(
+                validate_rsa_exponent(&B64.encode(encoded)),
+                Err(SsoError::JwksUnavailable)
+            );
+        }
+    }
 
     #[test]
     fn public_jwks_rejects_noncanonical_modulus_exponent_and_key_purpose() {

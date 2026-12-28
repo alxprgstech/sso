@@ -108,3 +108,28 @@ async def test_admin_patch_roles_returns_committed_roles_pg(
     assert same_roles.status_code == 200, same_roles.json()
     assert set(same_roles.json()["roles"]) == {"admin", "support"}
     assert await committed_roles(pg_session, target_id) == {"admin", "support"}
+
+
+@pytest.mark.parametrize(
+    ("roles", "expected"),
+    [
+        (None, {"user", "admin"}),
+        ([], {"user", "admin"}),
+        (["support"], {"support", "admin"}),
+        (["admin"], {"admin"}),
+    ],
+)
+async def test_admin_registration_role_intent_is_immutable_and_committed(
+    pg_session, roles, expected
+):
+    from app.services.admin_service import AdminService
+
+    original = None if roles is None else list(roles)
+    user = await AdminService.create_user(
+        pg_session, "registration_target", "registration@example.test", PASSWORD, roles, True
+    )
+    assert user.is_superuser
+    assert {role.name for role in user.roles} == expected
+    assert await committed_roles(pg_session, user.id) == expected
+    assert roles == original
+    assert user.password_credential.requires_change

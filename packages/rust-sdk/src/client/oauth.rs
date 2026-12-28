@@ -16,6 +16,22 @@ pub(super) fn random() -> R<SecretString> {
     Ok(B64.encode(b).into())
 }
 
+// Both the PKCE verifier and browser flow secrets use the unreserved
+// character set, with different minimum lengths and the same maximum.
+fn validate_stored_secret(secret: &SecretString, minimum: usize) -> R<()> {
+    let value = secret.expose();
+    if !(minimum..=128).contains(&value.len()) {
+        return Err(SsoError::Configuration);
+    }
+    if !value
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"._~-".contains(&c))
+    {
+        return Err(SsoError::Configuration);
+    }
+    Ok(())
+}
+
 impl AuthorizationRequest {
     // All callback checks precede discovery and code exchange. The signed
     // issuer/client identity and constant-time state comparison stay distinct.
@@ -253,18 +269,9 @@ impl SsoClient {
         max_age: Option<u64>,
     ) -> R<AuthorizationRequest> {
         self.redirect(redirect_uri)?;
-        let safe = |s: &str| {
-            s.bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._~-".contains(&c))
-        };
-        if !(43..=128).contains(&verifier.expose().len())
-            || !safe(verifier.expose())
-            || [&state, &nonce]
-                .iter()
-                .any(|s| !(16..=128).contains(&s.expose().len()) || !safe(s.expose()))
-        {
-            return Err(SsoError::Configuration);
-        }
+        validate_stored_secret(&verifier, 43)?;
+        validate_stored_secret(&state, 16)?;
+        validate_stored_secret(&nonce, 16)?;
         Ok(AuthorizationRequest {
             max_age,
             url: "".to_owned().into(),

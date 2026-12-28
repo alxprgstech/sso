@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete, func, or_, select
@@ -19,6 +19,18 @@ from app.models.session import Session
 from app.models.user import PasswordCredential, Role, User, UserRole
 from app.services.audit_service import AuditService
 from app.services.security_state import invalidate_security_state, lock_user
+
+
+@dataclass(frozen=True, slots=True)
+class UserRegistration:
+    """Immutable registration intent. Password never appears in its repr."""
+
+    username: str
+    email: str
+    password: str = field(repr=False)
+    roles: tuple[str, ...] | None
+    is_superuser: bool
+    admin_user_id: uuid.UUID | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,8 +200,9 @@ async def _create_temporary_password(db: AsyncSession, user: User, password: str
     db.add(pwd_cred)
 
 
-def _initial_roles(roles: list[str] | None, is_superuser: bool) -> list[str]:
-    role_names = roles or [ROLE_USER]
+def _initial_roles(roles: tuple[str, ...] | None, is_superuser: bool) -> list[str]:
+    # The caller-provided list is not mutated when assigning the admin role.
+    role_names = list(roles or (ROLE_USER,))
     if is_superuser and ROLE_ADMIN not in role_names:
         role_names.append(ROLE_ADMIN)
     return role_names
@@ -267,16 +280,10 @@ class AdminUserService:
         return result.scalar_one_or_none()
 
     @staticmethod
-    async def create_user(
-        db: AsyncSession,
-        username: str,
-        email: str,
-        password: str,
-        roles: list[str] | None = None,
-        is_superuser: bool = False,
-        admin_user_id: uuid.UUID | None = None,
-    ) -> User:
-        clean_username, clean_email = _validated_new_identity(username, email)
+    async def create(db: AsyncSession, registration: UserRegistration) -> User:
+        clean_username, clean_email = _validated_new_identity(
+            registration.username, registration.email
+        )
         await _require_available_identity(db, clean_username, clean_email)
 
         user = User(
@@ -284,20 +291,20 @@ class AdminUserService:
             username=clean_username,
             email=clean_email,
             is_active=True,
-            is_superuser=is_superuser,
+            is_superuser=registration.is_superuser,
             email_verified=False,
         )
         db.add(user)
         await db.flush()
 
-        await _create_temporary_password(db, user, password)
-        await _assign_roles(db, user, _initial_roles(roles, is_superuser))
+        await _create_temporary_password(db, user, registration.password)
+        await _assign_roles(db, user, _initial_roles(registration.roles, registration.is_superuser))
 
         # Аудит создания
         await AuditService.log_event(
             db,
             event_type="user_created",
-            user_id=admin_user_id,
+            user_id=registration.admin_user_id,
             details={"created_user_id": str(user.id), "username": clean_username},
         )
 

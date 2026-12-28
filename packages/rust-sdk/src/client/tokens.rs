@@ -19,6 +19,14 @@ pub(super) struct Cache {
     pub(super) last_try: Option<Instant>,
     pub(super) failed: Option<SsoError>,
 }
+// Bind a refresh result to its initiating lookup and the prior cache
+// generation, retaining the exact stale-outage policy until installation.
+struct KeyRefresh<'a> {
+    kid: &'a str,
+    was_warm: bool,
+    stale_limit: Duration,
+}
+
 fn valid_token_secret(token: &SecretString) -> bool {
     !token.expose().is_empty() && token.expose().len() <= 16384
 }
@@ -117,17 +125,15 @@ impl SsoClient {
         if let Some(key) = self.cached(kid).await {
             return key;
         }
-        let was_warm = self.0.cache.read().await.updated.is_some();
+        let refresh = KeyRefresh {
+            kid,
+            was_warm: self.0.cache.read().await.updated.is_some(),
+            stale_limit: self.cfg().ttl + self.cfg().stale,
+        };
         let fetched = self.fetch_keys().await;
         let mut c = self.0.cache.write().await;
         c.last_try = Some(Instant::now());
-        Self::apply_key_refresh(
-            &mut c,
-            kid,
-            fetched,
-            was_warm,
-            self.cfg().ttl + self.cfg().stale,
-        )
+        Self::apply_key_refresh(&mut c, refresh, fetched)
     }
 
     async fn fetch_keys(&self) -> R<verify::Keys> {
@@ -144,14 +150,12 @@ impl SsoClient {
     // newly fetched set or retain a trusted key during a transport outage.
     fn apply_key_refresh(
         c: &mut Cache,
-        kid: &str,
+        refresh: KeyRefresh<'_>,
         fetched: R<verify::Keys>,
-        was_warm: bool,
-        stale_limit: Duration,
     ) -> R<Arc<DecodingKey>> {
         match fetched {
-            Ok(keys) => Self::install_keys(c, kid, keys, was_warm),
-            Err(err) => Self::failed_refresh(c, kid, err, stale_limit),
+            Ok(keys) => Self::install_keys(c, refresh.kid, keys, refresh.was_warm),
+            Err(err) => Self::failed_refresh(c, refresh.kid, err, refresh.stale_limit),
         }
     }
 

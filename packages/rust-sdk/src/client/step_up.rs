@@ -1,7 +1,7 @@
 //! Hosted challenge lifecycle and RP-owned storage.
 use super::config::parse;
 use super::oauth::random;
-use super::{R, SsoClient, StepUpAction, StepUpRequest};
+use super::{R, SsoClient, SsoConfig, StepUpAction, StepUpRequest};
 use crate::{SecretString, SsoError, StepUpBinding, StepUpProofClaims, verify};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde_json::{Value, json};
@@ -189,15 +189,7 @@ impl SsoClient {
         callback_state: &str,
         flow: StepUpRequest,
     ) -> R<StepUpProofClaims> {
-        if flow.issuer != self.cfg().issuer
-            || flow.client_id != self.cfg().client_id
-            || !verify::same(flow.state.expose(), callback_state)
-        {
-            return Err(SsoError::StepUpBinding);
-        }
-        if verify::now()? >= flow.expires_at {
-            return Err(SsoError::StepUpExpired);
-        }
+        flow.validate_callback(self.cfg(), callback_state)?;
         let v=self.step_post("/api/v1/step-up/redeem",json!({"code":code.expose(),"code_verifier":flow.verifier.expose(),"redirect_uri":flow.redirect})).await?;
         let proof = v["proof"]
             .as_str()
@@ -208,6 +200,21 @@ impl SsoClient {
     }
 }
 impl StepUpRequest {
+    // All RP-owned callback checks precede any provider redemption; state
+    // remains constant-time and expiry preserves the distinct error category.
+    fn validate_callback(&self, cfg: &SsoConfig, callback_state: &str) -> R<()> {
+        if (&self.issuer, &self.client_id) != (&cfg.issuer, &cfg.client_id) {
+            return Err(SsoError::StepUpBinding);
+        }
+        if !verify::same(self.state.expose(), callback_state) {
+            return Err(SsoError::StepUpBinding);
+        }
+        if verify::now()? >= self.expires_at {
+            return Err(SsoError::StepUpExpired);
+        }
+        Ok(())
+    }
+
     /// Persist only in the RP's protected, one-time server-side store. This serialized
     /// value contains credentials: never put it in cookies, links, or application logs.
     pub fn to_server_record(&self) -> SecretString {

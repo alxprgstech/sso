@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,7 +55,7 @@ def _validated_redirect_uris(redirect_uris: list[str]) -> tuple[list[str], set[s
     return cleaned, seen
 
 
-def _validate_registration_redirects(redirect_uris: list[str]) -> None:
+def _validate_registration_redirects(redirect_uris: Sequence[str]) -> None:
     """Preserve registration's existing transport rules before secret issuance."""
     local = _local_redirects_allowed()
     for uri in redirect_uris:
@@ -67,14 +69,14 @@ def _require_confidential_step_up(client_type: str, enabled: bool) -> None:
         )
 
 
-def _require_step_up_fields(enabled: bool, levels: list[str], actions: list[str]) -> None:
+def _require_step_up_fields(enabled: bool, levels: Sequence[str], actions: Sequence[str]) -> None:
     if not enabled:
         return
     if not levels or not actions:
         raise AuthorizationException("Для включения step-up укажите разрешённые уровни и действия")
 
 
-def _normalize_step_up_values(levels: list[str], actions: list[str]) -> tuple[str, str]:
+def _normalize_step_up_values(levels: Sequence[str], actions: Sequence[str]) -> tuple[str, str]:
     from app.services.step_up_policy import normalize_client_actions, normalize_client_levels
 
     try:
@@ -102,7 +104,7 @@ async def _registration_credentials(client_type: str) -> tuple[str | None, str |
 
 
 def _add_registration_redirects(
-    db: AsyncSession, client: OIDCClient, redirect_uris: list[str]
+    db: AsyncSession, client: OIDCClient, redirect_uris: Sequence[str]
 ) -> None:
     for uri in set(redirect_uris):
         if uri.strip():
@@ -129,6 +131,28 @@ async def _remove_confirmed_redirects(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class RegistrationStepUp:
+    """Requested step-up policy; validation stays inside the service."""
+
+    enabled: bool
+    assurance_levels: tuple[str, ...]
+    actions: tuple[str, ...]
+    max_ttl_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class ClientRegistration:
+    """One immutable administrative OIDC client registration."""
+
+    client_name: str
+    client_type: str
+    redirect_uris: tuple[str, ...]
+    admin_user_id: uuid.UUID | None
+    allowed_scopes: tuple[str, ...] | None
+    step_up: RegistrationStepUp
+
+
 class AdminClientService:
     @staticmethod
     async def list_clients(
@@ -147,57 +171,45 @@ class AdminClientService:
         return list(result.scalars().all())
 
     @staticmethod
-    async def create_client(
-        db: AsyncSession,
-        client_name: str,
-        client_type: str,
-        redirect_uris: list[str],
-        admin_user_id: uuid.UUID | None = None,
-        allowed_scopes: list[str] | None = None,
-        step_up_enabled: bool = False,
-        step_up_assurance_levels: list[str] | None = None,
-        step_up_actions: list[str] | None = None,
-        step_up_max_ttl_seconds: int = 300,
+    async def create(
+        db: AsyncSession, registration: ClientRegistration
     ) -> tuple[OIDCClient, str | None]:
-        """
-        Регистрация нового OIDC клиента.
-        Секрет генерируется и возвращается ТОЛЬКО ОДИН РАЗ (USR-09).
-        Внешнее step-up право по умолчанию выключено и включается отдельной политикой.
-        """
-        _require_confidential_step_up(client_type, step_up_enabled)
-        levels = list(step_up_assurance_levels or [])
-        actions = list(step_up_actions or [])
-        _require_step_up_fields(step_up_enabled, levels, actions)
-        levels_value, actions_value = _normalize_step_up_values(levels, actions)
-        _require_step_up_ttl(step_up_max_ttl_seconds)
+        """Register a client, issuing its raw confidential secret only once."""
+        policy = registration.step_up
+        _require_confidential_step_up(registration.client_type, policy.enabled)
+        _require_step_up_fields(policy.enabled, policy.assurance_levels, policy.actions)
+        levels_value, actions_value = _normalize_step_up_values(
+            policy.assurance_levels, policy.actions
+        )
+        _require_step_up_ttl(policy.max_ttl_seconds)
 
         client_id = f"client_{generate_random_token(16)}"
-        _validate_registration_redirects(redirect_uris)
-        raw_secret, secret_hash = await _registration_credentials(client_type)
+        _validate_registration_redirects(registration.redirect_uris)
+        raw_secret, secret_hash = await _registration_credentials(registration.client_type)
 
         client = OIDCClient(
             id=uuid.uuid4(),
             client_id=client_id,
-            client_name=client_name.strip(),
-            client_type=client_type,
+            client_name=registration.client_name.strip(),
+            client_type=registration.client_type,
             client_secret_hash=secret_hash,
             is_active=True,
-            allowed_scopes=" ".join(allowed_scopes or ["openid", "profile", "email"]),
-            step_up_enabled=step_up_enabled,
+            allowed_scopes=" ".join(registration.allowed_scopes or ("openid", "profile", "email")),
+            step_up_enabled=policy.enabled,
             step_up_assurance_levels=levels_value,
             step_up_actions=actions_value,
-            step_up_max_ttl_seconds=step_up_max_ttl_seconds,
+            step_up_max_ttl_seconds=policy.max_ttl_seconds,
         )
         db.add(client)
         await db.flush()
 
-        _add_registration_redirects(db, client, redirect_uris)
+        _add_registration_redirects(db, client, registration.redirect_uris)
 
         await AuditService.log_event(
             db,
             event_type="oidc_client_created",
-            user_id=admin_user_id,
-            details={"client_id": client_id, "client_name": client_name},
+            user_id=registration.admin_user_id,
+            details={"client_id": client_id, "client_name": registration.client_name},
         )
 
         loaded_client = (

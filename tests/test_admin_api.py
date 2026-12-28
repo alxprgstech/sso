@@ -170,3 +170,119 @@ async def test_admin_client_secret_shown_once():
     _, rotated_secret = await AdminService.rotate_client_secret(mock_db, "client_12345")
     assert rotated_secret is not None
     assert rotated_secret.startswith("sec_")
+
+
+@pytest.mark.parametrize(
+    ("method", "required", "optional", "annotations", "result"),
+    [
+        (
+            AdminService.create_user,
+            ("db", "username", "email", "password"),
+            {"roles": None, "is_superuser": False, "admin_user_id": None},
+            ("AsyncSession", "str", "str", "str", "list[str] | None", "bool", "uuid.UUID | None"),
+            "User",
+        ),
+        (
+            AdminService.create_client,
+            ("db", "client_name", "client_type", "redirect_uris"),
+            {
+                "admin_user_id": None,
+                "allowed_scopes": None,
+                "step_up_enabled": False,
+                "step_up_assurance_levels": None,
+                "step_up_actions": None,
+                "step_up_max_ttl_seconds": 300,
+            },
+            (
+                "AsyncSession",
+                "str",
+                "str",
+                "list[str]",
+                "uuid.UUID | None",
+                "list[str] | None",
+                "bool",
+                "list[str] | None",
+                "list[str] | None",
+                "int",
+            ),
+            "tuple[OIDCClient, str | None]",
+        ),
+    ],
+)
+def test_admin_registration_public_signatures_match_historical_facade(
+    method, required, optional, annotations, result
+):
+    import inspect
+
+    signature = inspect.signature(method)
+    assert tuple(signature.parameters) == (*required, *optional)
+    assert tuple(param.annotation for param in signature.parameters.values()) == annotations
+    assert all(
+        param.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+        for param in signature.parameters.values()
+    )
+    assert all(signature.parameters[name].default is inspect.Parameter.empty for name in required)
+    assert {name: signature.parameters[name].default for name in optional} == optional
+    assert signature.return_annotation == result
+    assert inspect.iscoroutinefunction(method)
+
+
+@pytest.mark.asyncio
+async def test_user_registration_facade_freezes_inputs_and_hides_password(monkeypatch):
+    from dataclasses import FrozenInstanceError
+
+    from app.services.admin_user_service import AdminUserService
+
+    create = AsyncMock(return_value=MagicMock(spec=User))
+    monkeypatch.setattr(AdminUserService, "create", create)
+    db, admin_id = AsyncMock(spec=AsyncSession), uuid.uuid4()
+    roles = ["support"]
+    password = uuid.uuid4().hex + "!Aa1"
+    result = await AdminService.create_user(
+        db, "new_user", "user@example.test", password, roles, True, admin_id
+    )
+    assert result is create.return_value
+    registration = create.await_args.args[1]
+    assert create.await_args.args[0] is db
+    assert (registration.username, registration.email, registration.admin_user_id) == (
+        "new_user",
+        "user@example.test",
+        admin_id,
+    )
+    assert registration.password == password and password not in repr(registration)
+    assert registration.is_superuser and registration.roles == ("support",)
+    roles.append("admin")
+    assert registration.roles == ("support",)
+    with pytest.raises(FrozenInstanceError):
+        registration.is_superuser = False
+
+
+@pytest.mark.asyncio
+async def test_client_registration_facade_preserves_positional_arguments(monkeypatch):
+    from app.services.admin_client_service import AdminClientService, RegistrationStepUp
+
+    create = AsyncMock(return_value=(MagicMock(spec=OIDCClient), uuid.uuid4().hex))
+    monkeypatch.setattr(AdminClientService, "create", create)
+    db, admin_id = AsyncMock(spec=AsyncSession), uuid.uuid4()
+    redirects, scopes = ["https://rp.example.test/callback"], ["openid"]
+    levels, actions = ["reauth_mfa"], ["settings_change"]
+    result = await AdminService.create_client(
+        db, "Client name", "confidential", redirects, admin_id, scopes, True, levels, actions, 90
+    )
+    assert result is create.return_value
+    registration = create.await_args.args[1]
+    assert create.await_args.args[0] is db
+    assert (registration.client_name, registration.client_type, registration.admin_user_id) == (
+        "Client name",
+        "confidential",
+        admin_id,
+    )
+    assert registration.step_up == RegistrationStepUp(
+        True, ("reauth_mfa",), ("settings_change",), 90
+    )
+    for values in (redirects, scopes, levels, actions):
+        values.clear()
+    assert registration.redirect_uris == ("https://rp.example.test/callback",)
+    assert registration.allowed_scopes == ("openid",)
+    assert registration.step_up.assurance_levels == ("reauth_mfa",)
+    assert registration.step_up.actions == ("settings_change",)

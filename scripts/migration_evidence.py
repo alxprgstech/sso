@@ -157,26 +157,45 @@ def _record_revision(rows, name: str, raw: bytes) -> bool:
     return True
 
 
+class _SourceAccumulator:
+    """Collect graph rows and hash the publisher-specific ordered source stream."""
+
+    def __init__(self, app: str):
+        self.app = app
+        self.separator = b"\0" if app == "mp" else b""
+        self.published = hashlib.sha256()
+        self.rows = []
+        self.ini = None
+
+    def _record_python(self, kind: str, name: str, raw: bytes) -> bool:
+        self.published.update(name.encode() + self.separator + raw)
+        if kind == "revision":
+            return _record_revision(self.rows, name, raw)
+        return True
+
+    def accept(self, kind: str, name: str, raw: bytes) -> bool:
+        if kind == "configuration":
+            self.ini = raw
+            return True
+        if kind == "other":
+            return True
+        return self._record_python(kind, name, raw)
+
+    def finish(self):
+        if self.ini is None:
+            raise ValueError("alembic.ini missing")
+        if self.app == "mp":
+            self.published.update(self.ini)
+        return self.rows, self.ini, self.published.hexdigest()
+
+
 def _read_sources(root: Path, app: str, prefix: str, ini_path: str, entries):
     """Stream only bounded, verified Git objects, in the transport digest order."""
-    published = hashlib.sha256()
-    rows = []
-    ini = None
-    separator = b"\0" if app == "mp" else b""
+    sources = _SourceAccumulator(app)
     for kind, name, raw in _checked_sources(root, prefix, ini_path, entries):
-        if kind == "configuration":
-            ini = raw
-            continue
-        if kind == "other":
-            continue
-        published.update(name.encode() + separator + raw)
-        if kind == "revision" and not _record_revision(rows, name, raw):
+        if not sources.accept(kind, name, raw):
             return None
-    if ini is None:
-        raise ValueError("alembic.ini missing")
-    if app == "mp":
-        published.update(ini)
-    return rows, ini, published.hexdigest()
+    return sources.finish()
 
 
 def _source_tree_digest(entries, ini_path: str) -> str:

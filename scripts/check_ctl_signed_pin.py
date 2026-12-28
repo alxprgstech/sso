@@ -115,13 +115,17 @@ class TrustedInput:
             raise GateError("Independent DER public-key fingerprint mismatch")
 
 
-def validate_export(trust: TrustedInput, output: Path) -> dict:
+def _read_export_documents(output: Path) -> tuple[dict, dict]:
     receipt = json.loads((output / "receipt.json").read_bytes())
     if not isinstance(receipt, dict) or receipt.get("state") != "SIGNED_PIN_EXPORT_ONLY":
         raise GateError("CTL exporter has not produced a signed pin receipt")
     record = json.loads((output / "deploy/ec2/operator-provenance.json").read_bytes())
     if not isinstance(record, dict):
         raise GateError("Invalid signed pin provenance")
+    return receipt, record
+
+
+def _validate_pin_binding(trust: TrustedInput, receipt: dict, record: dict) -> None:
     bindings = {
         "format": 1,
         "target": "sso",
@@ -137,16 +141,38 @@ def validate_export(trust: TrustedInput, output: Path) -> dict:
         raise GateError("CTL signed export is not the expected SSO 1.4.0 pin")
     if receipt.get("public_key_sha256") != trust.fingerprint:
         raise GateError("CTL export trust fingerprint mismatch")
-    manifest = trust.committed("dist/ctl-manifest.json")
-    signature = trust.committed("dist/ctl-manifest.json.sig")
-    artifact = trust.committed("dist/ssoctl")
+
+
+def _validate_manifest_receipt(receipt: dict, manifest: bytes, signature: bytes) -> None:
     if receipt.get("manifest_sha256") != digest(manifest):
         raise GateError("Export manifest digest differs from the committed bytes")
     if len(signature) != 64 or receipt.get("signature_sha256") != digest(signature):
         raise GateError("Export signature differs from the committed bytes")
-    copied = (output / "deploy/ec2/operator/ssoctl.py").read_bytes()
+
+
+def _validate_operator_copy(record: dict, artifact: bytes, copied: bytes) -> None:
     if copied != artifact or record.get("sha256") != digest(artifact):
         raise GateError("Exported operator bytes differ from the committed delivery")
+
+
+def _validate_committed_delivery(
+    trust: TrustedInput, receipt: dict, record: dict, output: Path
+) -> None:
+    # Load all three committed files before comparing receipt evidence, preserving
+    # the fixed validation order and independent Git/worktree byte checks.
+    manifest = trust.committed("dist/ctl-manifest.json")
+    signature = trust.committed("dist/ctl-manifest.json.sig")
+    artifact = trust.committed("dist/ssoctl")
+    _validate_manifest_receipt(receipt, manifest, signature)
+    _validate_operator_copy(
+        record, artifact, (output / "deploy/ec2/operator/ssoctl.py").read_bytes()
+    )
+
+
+def validate_export(trust: TrustedInput, output: Path) -> dict:
+    receipt, record = _read_export_documents(output)
+    _validate_pin_binding(trust, receipt, record)
+    _validate_committed_delivery(trust, receipt, record, output)
     return receipt
 
 

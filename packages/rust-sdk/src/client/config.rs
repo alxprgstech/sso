@@ -48,6 +48,13 @@ fn host_url(raw: &str, local: bool) -> R<Url> {
     }
     Ok(u)
 }
+fn validate_client_id(id: &str) -> R<()> {
+    if !(1..=64).contains(&id.len()) || id.chars().any(char::is_control) {
+        return Err(SsoError::Configuration);
+    }
+    Ok(())
+}
+
 impl SsoConfig {
     /// Production configuration. Issuer and audience are never inferred from untrusted input.
     pub fn new(issuer: &str, client_id: &str) -> R<Self> {
@@ -60,10 +67,10 @@ impl SsoConfig {
     fn build(issuer: &str, transport: &str, id: &str, local: bool) -> R<Self> {
         let origin = host_url(issuer, local)?;
         let transport = host_url(transport, local)?;
-        if id.is_empty() || id.len() > 64 || id.chars().any(char::is_control) || issuer.len() > 255
-        {
+        if issuer.len() > 255 {
             return Err(SsoError::Configuration);
         }
+        validate_client_id(id)?;
         Ok(Self {
             issuer: issuer.to_owned(),
             frontend: origin.clone(),
