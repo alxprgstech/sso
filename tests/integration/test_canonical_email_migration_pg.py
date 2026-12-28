@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from app.core.identity import canonical_email, validate_email
+from app.models.mfa import EmailVerificationToken
 from app.models.registration import PendingRegistration
 from app.models.user import User
 from sqlalchemy import text
@@ -26,46 +28,61 @@ def load_migration():
     return module
 
 
-async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_session):
+def run_upgrade(sync_session, module):
+    class Proxy:
+        def get_bind(self):
+            return sync_session.connection()
+
+        def execute(self, statement):
+            return sync_session.connection().execute(statement)
+
+    original_op = module.op
+    module.op = Proxy()
+    try:
+        module.upgrade()
+    finally:
+        module.op = original_op
+
+
+@pytest.mark.parametrize(
+    ("legacy", "expected"),
+    [
+        ("\tCase@Example.Test\u00a0", "case@example.test"),
+        ("\u0130@Example.Test", "i\u0307@example.test"),
+        ("\u039f\u03a3@Example.Test", "\u03bf\u03c2@example.test"),
+    ],
+)
+async def test_canonical_email_migration_refuses_collisions_then_normalizes(
+    pg_session, legacy, expected
+):
+    assert canonical_email(legacy) == validate_email(legacy) == expected
     module = load_migration()
     await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
     first = User(
         username="migration_case_one",
-        email="\tCase@Example.Test\u00a0",
+        email=legacy,
         is_active=True,
         email_verified=True,
     )
     second = User(
         username="migration_case_two",
-        email="case@example.test",
+        email=expected,
         is_active=True,
         email_verified=True,
     )
     pg_session.add_all([first, second])
     await pg_session.flush()
-
-    def fake_op(connection):
-        class Proxy:
-            def get_bind(self):
-                return connection
-
-            def execute(self, statement):
-                return connection.execute(statement)
-
-        return Proxy()
-
-    original_op = module.op
-
-    def run_upgrade(sync_session):
-        connection = sync_session.connection()
-        module.op = fake_op(connection)
-        try:
-            module.upgrade()
-        finally:
-            module.op = original_op
+    verification = EmailVerificationToken(
+        user_id=first.id,
+        token_hash="synthetic-verification-hash",
+        email=legacy,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+    )
+    pg_session.add(verification)
+    await pg_session.flush()
 
     with pytest.raises(RuntimeError, match="collision"):
-        await pg_session.run_sync(run_upgrade)
+        await pg_session.run_sync(run_upgrade, module)
 
     rows = (
         await pg_session.execute(
@@ -77,8 +94,8 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
         )
     ).all()
     assert [tuple(row) for row in rows] == [
-        ("migration_case_one", "\tCase@Example.Test\u00a0"),
-        ("migration_case_two", "case@example.test"),
+        ("migration_case_one", legacy),
+        ("migration_case_two", expected),
     ]
     assert (await pg_session.scalar(text("SELECT to_regclass('uq_users_email_lower')"))) is None
 
@@ -99,24 +116,35 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
     pg_session.add_all(pending)
     await pg_session.flush()
     with pytest.raises(RuntimeError, match="collision group.*pending_registrations") as caught:
-        await pg_session.run_sync(run_upgrade)
+        await pg_session.run_sync(run_upgrade, module)
     assert "example.test" not in str(caught.value).lower()
     assert (
         await pg_session.scalar(
             text("SELECT email FROM users WHERE username = 'migration_case_one'")
         )
-        == "\tCase@Example.Test\u00a0"
+        == legacy
     )
     await pg_session.delete(pending[1])
     await pg_session.flush()
-    await pg_session.run_sync(run_upgrade)
+    await pg_session.run_sync(run_upgrade, module)
 
     normalized = (
         await pg_session.execute(
             text("SELECT email FROM users WHERE username = 'migration_case_one'")
         )
     ).scalar_one()
-    assert normalized == "case@example.test"
+    assert normalized == expected
+    assert (
+        await pg_session.scalar(
+            text("SELECT lower(email) FROM users WHERE username = 'migration_case_one'")
+        )
+    ) == expected
+    assert (
+        await pg_session.scalar(
+            text("SELECT email FROM email_verification_tokens WHERE id = :id"),
+            {"id": verification.id},
+        )
+    ) == expected
     assert (
         await pg_session.scalar(
             text("SELECT email FROM pending_registrations WHERE username = 'pending_0'")
@@ -128,7 +156,64 @@ async def test_canonical_email_migration_refuses_collisions_then_normalizes(pg_s
         await pg_session.execute(
             text(
                 "INSERT INTO users (id, username, email, is_active, is_superuser, email_verified) "
-                "VALUES (gen_random_uuid(), 'migration_case_three', 'CASE@example.test', true, false, true)"
-            )
+                "VALUES (gen_random_uuid(), 'migration_case_three', :email, true, false, true)"
+            ),
+            {"email": expected},
         )
     await pg_session.rollback()
+
+
+async def test_migration_refuses_nondefault_column_collation_before_writing(pg_session):
+    module = load_migration()
+    await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
+    await pg_session.execute(
+        text('ALTER TABLE users ALTER COLUMN email TYPE varchar(255) COLLATE "C"')
+    )
+    user = User(
+        username="migration_collation",
+        email="Legacy@Example.Test",
+        is_active=True,
+        email_verified=True,
+    )
+    pg_session.add(user)
+    await pg_session.flush()
+    with pytest.raises(RuntimeError, match="default deterministic collation"):
+        await pg_session.run_sync(run_upgrade, module)
+    assert (
+        await pg_session.scalar(
+            text("SELECT email FROM users WHERE username = 'migration_collation'")
+        )
+        == "Legacy@Example.Test"
+    )
+
+
+async def test_migration_refuses_unqualified_cardinality_before_writing(pg_session):
+    module = load_migration()
+    module._MAX_CANONICAL_EMAILS = 1
+    await pg_session.execute(text("DROP INDEX uq_users_email_lower"))
+    pg_session.add_all(
+        [
+            User(
+                username="migration_bound_one",
+                email="One@Example.Test",
+                is_active=True,
+                email_verified=True,
+            ),
+            User(
+                username="migration_bound_two",
+                email="Two@Example.Test",
+                is_active=True,
+                email_verified=True,
+            ),
+        ]
+    )
+    await pg_session.flush()
+    with pytest.raises(RuntimeError, match="bounded distinct-email preflight"):
+        await pg_session.run_sync(run_upgrade, module)
+    assert (
+        await pg_session.execute(
+            text(
+                "SELECT email FROM users WHERE username LIKE 'migration_bound_%' ORDER BY username"
+            )
+        )
+    ).scalars().all() == ["One@Example.Test", "Two@Example.Test"]

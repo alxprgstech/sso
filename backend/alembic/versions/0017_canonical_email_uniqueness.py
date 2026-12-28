@@ -16,55 +16,123 @@ branch_labels = None
 depends_on = None
 
 
-# Freeze the Unicode whitespace recognized by Python 3.11–3.13 str.strip().
-# PostgreSQL btrim(value) removes only ASCII space and locale character
-# classes differ between deployments. Never import mutable app policy here.
-_EMAIL_TRIM_CHARS = (
-    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
-    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
-    "\u2028\u2029\u202f\u205f\u3000"
-)
+# This historical revision deliberately freezes the runtime transformation
+# (str.strip().lower()), rather than importing future mutable application code.
+# PostgreSQL lower() is locale/provider dependent, e.g. C.UTF-8 lower() differs
+# from Python on dotted I and contextual final sigma. Normalize before applying
+# the functional index, and fail closed if even the canonical strings disagree.
+def _canonical(email: str) -> str:
+    return email.strip().lower()
+
+
+_TABLES = ("users", "pending_registrations", "email_verification_tokens")
+_BATCH = 500
+# At most roughly 100 MiB of worst-case Unicode keys (plus counters and
+# dictionary overhead), independently of legacy table size. Refusal happens
+# in preflight before normalization; larger instances need a separately
+# qualified migration plan rather than an unbounded allocation.
+_MAX_CANONICAL_EMAILS = 100_000
+
+
+def _pages(connection, table):
+    last = None
+    while True:
+        where = "WHERE id > :last" if last is not None else ""
+        rows = connection.execute(
+            sa.text(f"SELECT id, email FROM {table} {where} ORDER BY id LIMIT :limit"),
+            {"last": last, "limit": _BATCH} if last is not None else {"limit": _BATCH},
+        ).all()
+        if not rows:
+            return
+        yield rows
+        last = rows[-1][0]
+
+
+def _preflight(connection, table):
+    default_deterministic = connection.scalar(
+        sa.text(
+            "SELECT c.collisdeterministic AND c.collname = 'default' "
+            "AND n.nspname = 'pg_catalog' "
+            "FROM pg_attribute a JOIN pg_collation c ON c.oid = a.attcollation "
+            "JOIN pg_namespace n ON n.oid = c.collnamespace "
+            "WHERE a.attrelid = to_regclass(:table) AND a.attname = 'email' "
+            "AND NOT a.attisdropped"
+        ),
+        {"table": table},
+    )
+    if default_deterministic is not True:
+        raise RuntimeError(
+            f"Canonical email migration requires default deterministic collation in {table}"
+        )
+    counts = {}
+    for rows in _pages(connection, table):
+        values = [_canonical(email) for _, email in rows]
+        if any(len(value) > 255 for value in values):
+            raise RuntimeError(f"Canonical email length exceeds 255 characters in {table}")
+        # A nonstandard database locale/provider must not interpret a stored
+        # canonical value differently during lookup or unique-index evaluation.
+        indexed = (
+            connection.execute(
+                sa.text(
+                    "SELECT lower(value) FROM unnest(CAST(:emails AS text[])) "
+                    "WITH ORDINALITY AS items(value, ord) ORDER BY ord"
+                ),
+                {"emails": values},
+            )
+            .scalars()
+            .all()
+        )
+        if indexed != values:
+            raise RuntimeError(f"Canonical email database collation mismatch in {table}")
+        if table != "email_verification_tokens":
+            for value in values:
+                if value not in counts and len(counts) >= _MAX_CANONICAL_EMAILS:
+                    raise RuntimeError(
+                        f"Canonical email migration exceeds bounded distinct-email preflight in {table}; "
+                        "owner-reviewed migration required; no rows were changed"
+                    )
+                counts[value] = counts.get(value, 0) + 1
+    groups = sum(count > 1 for count in counts.values())
+    affected = sum(count for count in counts.values() if count > 1)
+    if groups:
+        raise RuntimeError(
+            f"Canonical email migration detected {groups} collision group(s) in {table} "
+            f"covering {affected} rows; resolve duplicate emails manually; no rows were changed"
+        )
 
 
 def upgrade() -> None:
     connection = op.get_bind()
-    # Keep the preflight and rewrite in the same writer fence. Counts suffice:
-    # never fetch or print raw addresses or complete per-account ID arrays.
-    connection.execute(
-        sa.text(
-            "LOCK TABLE users, pending_registrations, email_verification_tokens IN SHARE ROW EXCLUSIVE MODE"
-        )
-    )
-    for table in ("users", "pending_registrations"):
-        # Both tables have an email uniqueness constraint before this migration.
-        groups, affected = connection.execute(
-            sa.text(
-                f"""
-                SELECT count(*), coalesce(sum(group_size), 0)
-                FROM (
-                    SELECT count(*) AS group_size
-                    FROM {table}
-                    GROUP BY lower(btrim(email, :trim_chars))
-                    HAVING count(*) > 1
-                ) AS collisions
-                """
-            ),
-            {"trim_chars": _EMAIL_TRIM_CHARS},
-        ).one()
-        if groups:
-            raise RuntimeError(
-                f"Canonical email migration detected {groups} collision group(s) in {table} "
-                f"covering {affected} rows; resolve duplicate emails manually; no rows were changed"
-            )
-    for table in ("users", "pending_registrations", "email_verification_tokens"):
+    try:
+        # Keep the preflight and rewrite in the same writer fence. The
+        # migrator has no TEMP privilege, so page through the existing rows and
+        # keep only per-table canonical counts in local migration memory.
+        # Errors contain aggregate counts/table names, never email or row IDs.
         connection.execute(
             sa.text(
-                f"UPDATE {table} SET email = lower(btrim(email, :trim_chars)) "
-                "WHERE email <> lower(btrim(email, :trim_chars))"
-            ),
-            {"trim_chars": _EMAIL_TRIM_CHARS},
+                "LOCK TABLE users, pending_registrations, email_verification_tokens "
+                "IN SHARE ROW EXCLUSIVE MODE"
+            )
         )
-    op.execute(sa.text("CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email))"))
+        for table in _TABLES:
+            _preflight(connection, table)
+        for table in _TABLES:
+            for rows in _pages(connection, table):
+                changed = [
+                    {"id": row_id, "email": value}
+                    for row_id, email in rows
+                    if (value := _canonical(email)) != email
+                ]
+                if changed:
+                    connection.execute(
+                        sa.text(f"UPDATE {table} SET email = :email WHERE id = :id"), changed
+                    )
+        op.execute(sa.text("CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email))"))
+    except sa.exc.SQLAlchemyError:
+        # Migration errors must not expose bind parameters from legacy user rows.
+        raise RuntimeError(
+            "Canonical email migration database operation failed; no data was committed"
+        ) from None
 
 
 def downgrade() -> None:

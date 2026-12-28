@@ -58,6 +58,7 @@ REVIEWED_CANDIDATE_PATHS = frozenset(
         "tests/integration/test_auth_sessions_pg.py",
         "tests/integration/test_bootstrap_pg.py",
         "tests/integration/test_canonical_email_migration_pg.py",
+        "tests/mp_consumer_pin.py",
         "tests/integration/test_concurrency_pg.py",
         "tests/integration/test_admin_mfa_pg.py",
         "tests/integration/test_admin_recovery_pg.py",

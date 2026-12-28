@@ -1,4 +1,5 @@
 """Issuer-side evidence is bound to the exact Git tree, not working copy bytes."""
+
 import hashlib
 import subprocess
 
@@ -21,8 +22,11 @@ def test_publisher_binds_immutable_history_ini_image_and_outer_digest(tmp_path):
     (src / "versions/2.py").write_text("revision='next'\ndown_revision='first'\n")
     pristine = hashlib.sha256()
     for path in sorted(src.rglob("*.py")):
-        pristine.update(path.relative_to(tmp_path).as_posix().encode()
-                        + (b"\0" if app == "mp" else b"") + path.read_bytes())
+        pristine.update(
+            path.relative_to(tmp_path).as_posix().encode()
+            + (b"\0" if app == "mp" else b"")
+            + path.read_bytes()
+        )
     if app == "mp":
         pristine.update(ini.read_bytes())
 
@@ -31,10 +35,21 @@ def test_publisher_binds_immutable_history_ini_image_and_outer_digest(tmp_path):
 
     git("init", "-q")
     git("add", ".")
-    git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
-        "-c", "commit.gpgsign=false", "commit", "-qm", "test")
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@localhost",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "test",
+    )
     sha = git("rev-parse", "HEAD")
-    (src / "versions/1.py").write_bytes(b"raise RuntimeError('must never import or use a dirty copy')")
+    (src / "versions/1.py").write_bytes(
+        b"raise RuntimeError('must never import or use a dirty copy')"
+    )
     image = "sha256:" + "7" * 64
     report = evidence(tmp_path, app, sha, "next", image, pristine.hexdigest())
     assert report["state"] == "source-described"
@@ -42,11 +57,19 @@ def test_publisher_binds_immutable_history_ini_image_and_outer_digest(tmp_path):
     assert report["application_tree"] == git("rev-parse", f"HEAD:{package}")
     assert report["ini_sha256"] == hashlib.sha256(ini.read_bytes()).hexdigest()
     assert report["image_config"] == image and report["image_role"] == role
-    assert [(r["revision"], r["parent"]) for r in report["graph"]] == [("first", None), ("next", "first")]
+    assert [(r["revision"], r["parent"]) for r in report["graph"]] == [
+        ("first", None),
+        ("next", "first"),
+    ]
     assert report["execution_profile"] == {
-        "argv": ["alembic", "upgrade", "next"], "db_role": db_role,
-        "url_env": url, "postcondition": "operator-reviewed/v1",
+        "argv": ["alembic", "upgrade", "next"],
+        "db_role": db_role,
+        "url_env": url,
+        "postcondition": "operator-reviewed/v1",
     }
-    assert evidence(tmp_path, app, sha, "first", image, pristine.hexdigest())["state"] == "not-qualified"
+    assert (
+        evidence(tmp_path, app, sha, "first", image, pristine.hexdigest())["state"]
+        == "not-qualified"
+    )
     with pytest.raises(ValueError, match="committed source"):
         evidence(tmp_path, app, sha, "next", image, "9" * 64)

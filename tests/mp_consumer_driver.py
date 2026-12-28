@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -11,12 +10,14 @@ from urllib.parse import urlsplit
 
 
 async def run(root, params):
-    wheel = root / "vendor/alxprgs_sso-0.3.0-py3-none-any.whl"
-    if (
-        hashlib.sha256(wheel.read_bytes()).hexdigest()
-        != "66bab4529d026130bbff87c5f8711733d266fe1d84994ec2e11e78d617275dad"
-    ):
-        raise ValueError("Unexpected MP consumer SDK; review its pinned artifact first")
+    # -I intentionally omits the script directory; admit only the exact
+    # trusted test-helper directory, and remove it before loading the MP wheel.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from mp_consumer_pin import reviewed_wheel
+    finally:
+        sys.path.pop(0)
+    wheel = reviewed_wheel(root)
     sys.path[:0] = [str(wheel), str(root / "src")]
     import alxprgs_sso
     from alxprgs_sso import SSOClient, StepUpReplayError, StepUpRequest
