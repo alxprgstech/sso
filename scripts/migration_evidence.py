@@ -12,6 +12,7 @@ import ast
 import hashlib
 import re
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 SCHEMA = "alxprgs.migration-evidence/v1"
@@ -196,54 +197,79 @@ def _linear_history(rows, head: str) -> bool:
     return bool(rows) and current is None and len(seen) == len(rows)
 
 
-def evidence(
-    root: Path, app: str, commit: str, head: str, image: str, transport_digest: str
-) -> dict:
-    prefix, python_path, role, db_role, url_name = CONFIG[app]
-    if (
-        not HEX.fullmatch(commit)
-        or not REV.fullmatch(head)
-        or not re.fullmatch("sha256:[0-9a-f]{64}", image)
-        or not re.fullmatch("[0-9a-f]{64}", transport_digest)
-    ):
-        raise ValueError("invalid outer migration identity")
-    ini_path = prefix + ".ini"
-    root_tree = _git(root, "rev-parse", commit + "^{tree}").decode().strip()
-    app_tree = _git(root, "rev-parse", commit + ":" + python_path).decode().strip()
+@dataclass(frozen=True, slots=True)
+class _MigrationIdentity:
+    """Immutable outer artifact identity, before inspecting any migration source."""
+
+    app: str
+    commit: str
+    head: str
+    image: str
+    transport_digest: str
+
+    def validate(self) -> None:
+        checks = (
+            (HEX, self.commit),
+            (REV, self.head),
+            (re.compile("sha256:[0-9a-f]{64}"), self.image),
+            (re.compile("[0-9a-f]{64}"), self.transport_digest),
+        )
+        if not all(pattern.fullmatch(value) for pattern, value in checks):
+            raise ValueError("invalid outer migration identity")
+
+
+def _bind_source_identity(root: Path, identity: _MigrationIdentity) -> dict:
+    _, python_path, role, _, _ = CONFIG[identity.app]
+    identity.validate()
+    root_tree = _git(root, "rev-parse", identity.commit + "^{tree}").decode().strip()
+    app_tree = _git(root, "rev-parse", identity.commit + ":" + python_path).decode().strip()
     if not HEX.fullmatch(root_tree) or not HEX.fullmatch(app_tree):
         raise ValueError("invalid source tree binding")
-    common = {
+    return {
         "schema": SCHEMA,
-        "app": app,
-        "commit": commit,
-        "head": head,
+        "app": identity.app,
+        "commit": identity.commit,
+        "head": identity.head,
         "git_tree": root_tree,
         "application_tree": app_tree,
         "image_role": role,
-        "image_config": image,
-        "migrations": transport_digest,
+        "image_config": identity.image,
+        "migrations": identity.transport_digest,
     }
-    entries = _source_inventory(root, commit, prefix, ini_path)
+
+
+def _qualify_source(root: Path, identity: _MigrationIdentity) -> dict:
+    """Describe a verified, linear graph or a specific fail-closed refusal."""
+    prefix, _, _, db_role, url_name = CONFIG[identity.app]
+    ini_path = prefix + ".ini"
+    entries = _source_inventory(root, identity.commit, prefix, ini_path)
     if entries is None:
-        return {**common, "state": "not-qualified", "reason": "unsupported-source-inventory"}
-    sources = _read_sources(root, app, prefix, ini_path, entries)
+        return {"state": "not-qualified", "reason": "unsupported-source-inventory"}
+    sources = _read_sources(root, identity.app, prefix, ini_path, entries)
     if sources is None:
-        return {**common, "state": "not-qualified", "reason": "unsupported-revision-metadata"}
+        return {"state": "not-qualified", "reason": "unsupported-revision-metadata"}
     rows, ini, published_digest = sources
-    if published_digest != transport_digest:
+    if published_digest != identity.transport_digest:
         raise ValueError("published migration digest is not the committed source")
-    if not _linear_history(rows, head):
-        return {**common, "state": "not-qualified", "reason": "nonlinear-or-incomplete-graph"}
+    if not _linear_history(rows, identity.head):
+        return {"state": "not-qualified", "reason": "nonlinear-or-incomplete-graph"}
     return {
-        **common,
         "state": "source-described",
         "source_tree_digest": _source_tree_digest(entries, ini_path),
         "ini_sha256": hashlib.sha256(ini).hexdigest(),
         "graph": sorted(rows, key=lambda r: r["revision"]),
         "execution_profile": {
-            "argv": ["alembic", "upgrade", head],
+            "argv": ["alembic", "upgrade", identity.head],
             "db_role": db_role,
             "url_env": url_name,
             "postcondition": "operator-reviewed/v1",
         },
     }
+
+
+def evidence(
+    root: Path, app: str, commit: str, head: str, image: str, transport_digest: str
+) -> dict:
+    identity = _MigrationIdentity(app, commit, head, image, transport_digest)
+    common = _bind_source_identity(root, identity)
+    return {**common, **_qualify_source(root, identity)}

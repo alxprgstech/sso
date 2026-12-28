@@ -361,58 +361,66 @@ async def test_live_sdk_lifecycle(pg_session, guarded_lifecycle_provider, langua
         )
 
 
-async def verify_rotation_samples(http, tmp_path, language, name, items):
-    import time
+@dataclass(frozen=True, slots=True)
+class RotationVerifier:
+    """Reuse a single loopback client and private vector directory across rotation phases."""
 
-    jwks = (await http.get("/.well-known/jwks.json")).json()
-    bundle = {
-        "version": "1",
-        "now": int(time.time()),
-        "issuer": ISSUER,
-        "audience": "contract-client",
-        "jwks": jwks,
-        "cases": [
-            {"name": n, "kind": "access", "token": t, "bindings": {}, "expected": e}
-            for n, t, e in items
-        ],
-    }
-    path = tmp_path / (name + ".json")
-    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(bundle, f)
-        args = (
-            [sys.executable, "packages/python-sdk/tests/run_contract_vectors.py"]
-            if language == "python"
-            else [
-                "cargo",
-                "run",
-                "--quiet",
-                "--locked",
-                "--manifest-path",
-                "packages/rust-sdk/Cargo.toml",
-                "--example",
-                "contract_vectors",
-                "--",
-            ]
-        )
-        proc = await asyncio.to_thread(
-            subprocess.run,
-            [*args, str(path), str(http.base_url).rstrip("/")],
-            cwd=ROOT,
-            env=os.environ | {"PYTHONPATH": str(ROOT / "packages/python-sdk")},
-            capture_output=True,
-            timeout=300,
-        )
-        require(proc.returncode == 0, f"{language}/{name}: driver failed")
-        response = json.loads(proc.stdout)
-        require(
-            response == {n: e for n, _, e in items},
-            f"{language}/{name}: invalid normalized results",
-        )
-    finally:
-        path.unlink(missing_ok=True)
-    return {key["kid"] for key in jwks["keys"]}
+    http: httpx.AsyncClient = field(repr=False)
+    directory: Path
+    language: str
+
+    async def verify(self, name, items):
+        import time
+
+        jwks = (await self.http.get("/.well-known/jwks.json")).json()
+        bundle = {
+            "version": "1",
+            "now": int(time.time()),
+            "issuer": ISSUER,
+            "audience": "contract-client",
+            "jwks": jwks,
+            "cases": [
+                {"name": n, "kind": "access", "token": t, "bindings": {}, "expected": e}
+                for n, t, e in items
+            ],
+        }
+        path = self.directory / (name + ".json")
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(bundle, f)
+            args = (
+                [sys.executable, "packages/python-sdk/tests/run_contract_vectors.py"]
+                if self.language == "python"
+                else [
+                    "cargo",
+                    "run",
+                    "--quiet",
+                    "--locked",
+                    "--manifest-path",
+                    "packages/rust-sdk/Cargo.toml",
+                    "--example",
+                    "contract_vectors",
+                    "--",
+                ]
+            )
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                [*args, str(path), str(self.http.base_url).rstrip("/")],
+                cwd=ROOT,
+                env=os.environ | {"PYTHONPATH": str(ROOT / "packages/python-sdk")},
+                capture_output=True,
+                timeout=300,
+            )
+            require(proc.returncode == 0, f"{self.language}/{name}: driver failed")
+            response = json.loads(proc.stdout)
+            require(
+                response == {n: e for n, _, e in items},
+                f"{self.language}/{name}: invalid normalized results",
+            )
+        finally:
+            path.unlink(missing_ok=True)
+        return {key["kid"] for key in jwks["keys"]}
 
 
 def rotation_samples(monkeypatch, security):
@@ -464,15 +472,10 @@ async def test_live_key_rotation(pg_client, monkeypatch, tmp_path, language):
         isolated_provider(monkeypatch) as base,
         httpx.AsyncClient(base_url=base, trust_env=False) as http,
     ):
+        verifier = RotationVerifier(http, tmp_path, language)
         new_kid, overlap, after_retirement = rotation_samples(monkeypatch, security)
-        keys = await verify_rotation_samples(http, tmp_path, language, "overlap", overlap)
+        keys = await verifier.verify("overlap", overlap)
         require(old_kid in keys and new_kid in keys, "JWKS overlap not exposed")
         security.retire_key(old_kid)
-        keys = await verify_rotation_samples(
-            http,
-            tmp_path,
-            language,
-            "after_retirement",
-            after_retirement,
-        )
+        keys = await verifier.verify("after_retirement", after_retirement)
         require(old_kid not in keys and new_kid in keys, "JWKS retirement not exposed")

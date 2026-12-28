@@ -25,14 +25,15 @@ pub(super) fn configured_http(cfg: &SsoConfig) -> R<Client> {
 impl SsoClient {
     pub(super) fn back(&self, endpoint: &str) -> R<Url> {
         let u = parse(endpoint).map_err(|_| SsoError::Discovery)?;
-        if (u.origin() != self.cfg().origin.origin() && u.origin() != self.cfg().transport.origin())
-            || u.query().is_some()
-        {
+        let pinned = [self.cfg().origin.origin(), self.cfg().transport.origin()];
+        if !pinned.contains(&u.origin()) {
             return Err(SsoError::Discovery);
         }
-        let mut target = self.cfg().transport.clone();
-        target.set_path(u.path());
-        Ok(target)
+        if u.query().is_some() {
+            return Err(SsoError::Discovery);
+        }
+        // Only the endpoint path is transferred to the configured backchannel.
+        Ok(self.path(u.path()))
     }
     pub(super) fn path(&self, path: &str) -> Url {
         let mut u = self.cfg().transport.clone();

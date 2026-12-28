@@ -29,7 +29,11 @@ fn valid_kid(k: &str) -> bool {
 // the key's algorithm or purpose ambiguous, including private RSA fields.
 fn validate_jwk_metadata(j: &Value) -> Result<(), SsoError> {
     let fail = SsoError::JwksUnavailable;
-    if j["kty"] != "RSA" || j["alg"] != "RS256" || j["use"] != "sig" {
+    let public_signing_profile = [("kty", "RSA"), ("alg", "RS256"), ("use", "sig")];
+    if !public_signing_profile
+        .into_iter()
+        .all(|(field, required)| j[field] == required)
+    {
         return Err(fail);
     }
     if ["d", "p", "q", "dp", "dq", "qi", "oth"]
@@ -38,13 +42,14 @@ fn validate_jwk_metadata(j: &Value) -> Result<(), SsoError> {
     {
         return Err(fail);
     }
-    if let Some(ops) = j.get("key_ops") {
-        let ops = ops.as_array().ok_or(fail)?;
-        if ops.len() != 1 || ops[0] != "verify" {
-            return Err(fail);
+    // If key_ops is advertised, only the singleton ["verify"] is accepted.
+    match j.get("key_ops") {
+        None => Ok(()),
+        Some(Value::Array(ops)) if matches!(ops.as_slice(), [Value::String(op)] if op == "verify") => {
+            Ok(())
         }
+        _ => Err(fail),
     }
-    Ok(())
 }
 
 fn validate_rsa_modulus(n: &str) -> Result<(), SsoError> {
@@ -425,8 +430,14 @@ mod claims_tests {
         }
         for (field, value) in [
             ("key_ops", json!(null)),
+            ("key_ops", json!("verify")),
+            ("key_ops", json!([])),
+            ("key_ops", json!([null])),
+            ("key_ops", json!(["sign"])),
+            ("key_ops", json!(["verify", "verify"])),
             ("key_ops", json!(["verify", "sign"])),
             ("d", json!(null)),
+            ("kty", json!("EC")),
             ("use", json!("enc")),
             ("alg", json!("HS256")),
         ] {
@@ -436,6 +447,16 @@ mod claims_tests {
                 public_rsa_key(&bad),
                 Err(SsoError::JwksUnavailable)
             ));
+        }
+        for field in ["kty", "alg", "use"] {
+            let mut bad = good.clone();
+            bad.as_object_mut().unwrap().remove(field);
+            assert_eq!(validate_jwk_metadata(&bad), Err(SsoError::JwksUnavailable));
+        }
+        for field in ["d", "p", "q", "dp", "dq", "qi", "oth"] {
+            let mut bad = good.clone();
+            bad[field] = Value::Null;
+            assert_eq!(validate_jwk_metadata(&bad), Err(SsoError::JwksUnavailable));
         }
         let mut permitted = good.clone();
         permitted["key_ops"] = json!(["verify"]);

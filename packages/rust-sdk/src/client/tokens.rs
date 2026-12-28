@@ -24,19 +24,14 @@ fn valid_token_secret(token: &SecretString) -> bool {
 }
 
 fn validate_token_secrets(tokens: &TokenSet) -> R<()> {
-    if !valid_token_secret(&tokens.access_token)
-        || tokens
-            .id_token
-            .as_ref()
-            .is_some_and(|x| !valid_token_secret(x))
-        || tokens
-            .refresh_token
-            .as_ref()
-            .is_some_and(|x| !valid_token_secret(x))
-    {
-        return Err(SsoError::Protocol);
-    }
-    Ok(())
+    // Access is mandatory; ID/refresh are optional, but every supplied
+    // credential has exactly the same nonempty, bounded wire contract.
+    std::iter::once(&tokens.access_token)
+        .chain(tokens.id_token.as_ref())
+        .chain(tokens.refresh_token.as_ref())
+        .all(valid_token_secret)
+        .then_some(())
+        .ok_or(SsoError::Protocol)
 }
 
 pub(super) fn decode_token_response(status: u16, body: &[u8]) -> R<TokenSet> {

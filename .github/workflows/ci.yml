@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_email_tests:
+        description: Require live SES/Testmail acceptance (trusted main only)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       target_sha:
@@ -67,7 +72,7 @@ jobs:
 
   email-e2e-credentials:
     name: Check availability of CI AWS credentials
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.run_email_tests)
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.run_email_tests)
     runs-on: ubuntu-latest
     timeout-minutes: 1
     outputs:
@@ -78,16 +83,20 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          TESTMAIL_API_KEY: ${{ secrets.TESTMAIL_API_KEY }}
+          TESTMAIL_NAMESPACE: ${{ vars.TESTMAIL_NAMESPACE }}
+          SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
           EMAIL_TESTS_REQUIRED: ${{ inputs.run_email_tests || false }}
         run: |
-          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ] ||
+             [ -z "$TESTMAIL_API_KEY" ] || [ -z "$TESTMAIL_NAMESPACE" ] || [ -z "$SES_FROM_EMAIL" ]; then
             echo 'available=false' >> "$GITHUB_OUTPUT"
             if [ "$EMAIL_TESTS_REQUIRED" = 'true' ]; then
-              echo '::error::Required CI AWS credentials are missing'
+              echo '::error::Required CI SES/Testmail credentials or approved sender configuration are missing'
               exit 1
             fi
-            echo '::notice::Skipping real SES email integration and browser E2E: AWS credentials are missing'
-            echo 'Real SES email integration and browser E2E skipped: AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY is missing. Real email delivery was not tested.' >> "$GITHUB_STEP_SUMMARY"
+            echo '::notice::Skipping real SES email integration and browser E2E: incomplete test credentials or approved sender configuration'
+            echo 'Real SES email integration and browser E2E skipped: missing AWS keys, TESTMAIL_API_KEY, TESTMAIL_NAMESPACE or explicitly approved SES_FROM_EMAIL. Real email delivery was not tested.' >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'available=true' >> "$GITHUB_OUTPUT"
           fi
@@ -131,7 +140,7 @@ jobs:
       TESTMAIL_TIMEOUT_SECONDS: ${{ vars.TESTMAIL_TIMEOUT_SECONDS || '120' }}
       TESTMAIL_POLL_INTERVAL_SECONDS: ${{ vars.TESTMAIL_POLL_INTERVAL_SECONDS || '2' }}
       SES_REGION: ${{ vars.SES_REGION || 'us-east-1' }}
-      SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL || 'sso@alxprgs.tech' }}
+      SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
       SES_FROM_NAME: ${{ vars.SES_FROM_NAME || 'ALXPRGS' }}
     steps:
       - name: Checkout exact revision without external credentials

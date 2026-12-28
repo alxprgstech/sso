@@ -103,6 +103,54 @@ fn transport_and_scope_are_fail_closed() {
     let v = SecretString::from("fixture-only-sensitive".to_owned());
     assert_eq!(format!("{v:?} / {v}"), "<redacted> / <redacted>");
 }
+#[test]
+fn configured_origin_and_backchannel_pinning_rejects_noncanonical_endpoints() {
+    let transport = "http://127.0.0.1:18080";
+    let c =
+        SsoClient::new(SsoConfig::local("https://issuer.example.test", transport, "app").unwrap())
+            .unwrap();
+    for endpoint in [
+        "https://issuer.example.test/oauth/token",
+        "https://issuer.example.test:443/oauth/token",
+        "http://127.0.0.1:18080/oauth/token",
+    ] {
+        assert_eq!(
+            c.back(endpoint).unwrap().as_str(),
+            format!("{transport}/oauth/token")
+        );
+    }
+    for endpoint in [
+        "https://other.example.test/oauth/token",
+        "https://issuer.example.test:8443/oauth/token",
+        "http://127.0.0.1:18081/oauth/token",
+        "https://issuer.example.test/oauth/token?",
+        "https://issuer.example.test/oauth/token?x=1",
+        "https://issuer.example.test/oauth/token#",
+        "https://someone@issuer.example.test/oauth/token",
+    ] {
+        assert_eq!(c.back(endpoint), Err(SsoError::Discovery));
+    }
+    for origin in [
+        "https://issuer.example.test/path",
+        "https://issuer.example.test/?",
+        "https://issuer.example.test/#",
+        "http://issuer.example.test/",
+    ] {
+        assert!(matches!(
+            SsoConfig::new(origin, "app"),
+            Err(SsoError::Configuration)
+        ));
+    }
+    assert!(
+        SsoConfig::local(
+            "https://issuer.example.test",
+            "http://localhost:18080",
+            "app"
+        )
+        .is_ok()
+    );
+}
+
 #[tokio::test]
 async fn fetches_are_single_flight_and_rotation_is_bounded() {
     let m = Mock::new().await;
@@ -388,6 +436,12 @@ fn token_response_protocol_rejects_malformed_meta_and_secret_fields() {
         "token_type":"bEaReR","expires_in":300,"scope":"openid profile"});
     let bytes = valid.to_string();
     assert!(decode_token_response(200, bytes.as_bytes()).is_ok());
+    let access_only =
+        json!({"access_token":"x".repeat(16384),"token_type":"Bearer","expires_in":1});
+    assert!(decode_token_response(200, access_only.to_string().as_bytes()).is_ok());
+    let nullable = json!({"access_token":"access","id_token":null,"refresh_token":null,
+        "token_type":"Bearer","expires_in":1});
+    assert!(decode_token_response(200, nullable.to_string().as_bytes()).is_ok());
     assert!(matches!(
         decode_token_response(201, bytes.as_bytes()),
         Err(SsoError::Protocol)
@@ -396,6 +450,8 @@ fn token_response_protocol_rejects_malformed_meta_and_secret_fields() {
         ("access_token", json!("")),
         ("access_token", json!("x".repeat(16385))),
         ("id_token", json!("")),
+        ("id_token", json!("x".repeat(16385))),
+        ("refresh_token", json!("")),
         ("refresh_token", json!("x".repeat(16385))),
         ("token_type", json!("MAC")),
         ("expires_in", json!(0)),

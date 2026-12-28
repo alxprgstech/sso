@@ -39,7 +39,11 @@ pub(super) fn tls(url: &Url, local: bool) -> bool {
 }
 fn host_url(raw: &str, local: bool) -> R<Url> {
     let u = parse(raw)?;
-    if u.path() != "/" || u.query().is_some() || !tls(&u, local) {
+    // Configured origins cannot carry endpoint paths or query parameters.
+    if (u.path(), u.query()) != ("/", None) {
+        return Err(SsoError::Configuration);
+    }
+    if !tls(&u, local) {
         return Err(SsoError::Configuration);
     }
     Ok(u)

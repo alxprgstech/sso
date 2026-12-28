@@ -1,6 +1,6 @@
 //! Browser authorization, PKCE, RP-owned flow restoration, token exchange and UserInfo.
 use super::config::parse;
-use super::{AuthorizationRequest, R, SsoClient, UserInfo};
+use super::{AuthorizationRequest, R, SsoClient, SsoConfig, UserInfo};
 use crate::{Audience, Scope, SecretString, SsoError, TokenSet, verify};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use rand::{RngCore, rngs::OsRng};
@@ -14,6 +14,23 @@ pub(super) fn random() -> R<SecretString> {
         .try_fill_bytes(&mut b)
         .map_err(|_| SsoError::Configuration)?;
     Ok(B64.encode(b).into())
+}
+
+impl AuthorizationRequest {
+    // All callback checks precede discovery and code exchange. The signed
+    // issuer/client identity and constant-time state comparison stay distinct.
+    fn validate_callback(&self, cfg: &SsoConfig, code: &SecretString, state: &str) -> R<()> {
+        if (&self.issuer, &self.client_id) != (&cfg.issuer, &cfg.client_id) {
+            return Err(SsoError::Authorization);
+        }
+        if !verify::same(self.state.expose(), state) {
+            return Err(SsoError::Authorization);
+        }
+        if code.expose().is_empty() {
+            return Err(SsoError::Authorization);
+        }
+        Ok(())
+    }
 }
 
 impl SsoClient {
@@ -92,13 +109,7 @@ impl SsoClient {
         state: &str,
         flow: AuthorizationRequest,
     ) -> R<TokenSet> {
-        if flow.issuer != self.cfg().issuer
-            || flow.client_id != self.cfg().client_id
-            || !verify::same(flow.state.expose(), state)
-            || code.expose().is_empty()
-        {
-            return Err(SsoError::Authorization);
-        }
+        flow.validate_callback(self.cfg(), code, state)?;
         let url = self.back(&self.discovery().await?.token_endpoint)?;
         let t = self
             .tokens(self.form(
@@ -111,20 +122,34 @@ impl SsoClient {
                 ],
             ))
             .await?;
+        self.validate_exchanged_tokens(&t, &flow).await?;
+        Ok(t)
+    }
+
+    // Validate the ID token with the saved nonce and freshness constraints,
+    // then the access token with the exact RP audience, before binding subjects.
+    async fn validate_exchanged_tokens(
+        &self,
+        tokens: &TokenSet,
+        flow: &AuthorizationRequest,
+    ) -> R<()> {
         let id = self
             .validate_id_token(
-                t.id_token.as_ref().ok_or(SsoError::Protocol)?,
+                tokens.id_token.as_ref().ok_or(SsoError::Protocol)?,
                 Some(&flow.nonce),
                 flow.max_age,
             )
             .await?;
         let access = self
-            .validate_access_token(&t.access_token, &Audience::exact(&self.cfg().client_id)?)
+            .validate_access_token(
+                &tokens.access_token,
+                &Audience::exact(&self.cfg().client_id)?,
+            )
             .await?;
         if id.identity.sub != access.identity.sub {
             return Err(SsoError::InvalidToken);
         }
-        Ok(t)
+        Ok(())
     }
     /// Rotate a refresh token; the RP must atomically replace its stored token.
     pub async fn refresh(&self, refresh: &SecretString) -> R<TokenSet> {

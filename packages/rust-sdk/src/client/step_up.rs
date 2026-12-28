@@ -63,12 +63,22 @@ fn bound_step_up_url(v: &Value, frontend: &Url, challenge: &StepUpAction<'_>) ->
     let request_token = step_up_request_token(v)?;
     let url = parse(v["authorization_url"].as_str().ok_or(SsoError::Protocol)?)
         .map_err(|_| SsoError::Protocol)?;
-    if url.origin() != frontend.origin()
-        || url.path() != format!("/step-up/{request_token}")
-        || url.query().is_some()
-        || v["action"] != challenge.action
-        || v["payload_hash"] != challenge.payload_hash
-        || v["assurance"] != challenge.assurance
+    let path = format!("/step-up/{request_token}");
+    // Match the exact canonical locator as one tuple, without interpreting a
+    // provider-supplied query or ever selecting a new browser origin.
+    let actual_locator = (url.origin(), url.path(), url.query());
+    let expected_locator = (frontend.origin(), path.as_str(), None);
+    if actual_locator != expected_locator {
+        return Err(SsoError::StepUpBinding);
+    }
+    let pending_action = [
+        ("action", challenge.action),
+        ("payload_hash", challenge.payload_hash),
+        ("assurance", challenge.assurance),
+    ];
+    if !pending_action
+        .into_iter()
+        .all(|(field, expected)| v[field] == expected)
     {
         return Err(SsoError::StepUpBinding);
     }
@@ -375,6 +385,14 @@ mod challenge_tests {
         for (field, value) in [
             ("request_token", json!("bad/token")),
             ("authorization_url", json!("not a URL")),
+            (
+                "authorization_url",
+                json!("https://issuer.example.test/step-up/token#"),
+            ),
+            (
+                "authorization_url",
+                json!("https://someone@issuer.example.test/step-up/token"),
+            ),
         ] {
             let mut bad = good.clone();
             bad[field] = value;
@@ -391,6 +409,18 @@ mod challenge_tests {
             (
                 "authorization_url",
                 json!("https://issuer.example.test/step-up/token?x=1"),
+            ),
+            (
+                "authorization_url",
+                json!("https://issuer.example.test/step-up/token?"),
+            ),
+            (
+                "authorization_url",
+                json!("https://issuer.example.test/step-up/other"),
+            ),
+            (
+                "authorization_url",
+                json!("https://issuer.example.test:8443/step-up/token"),
             ),
             ("action", json!("different.action")),
             ("payload_hash", json!("other")),
