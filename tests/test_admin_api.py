@@ -94,9 +94,10 @@ async def test_last_admin_protection():
 async def test_admin_service_create_and_update_user():
     """Тестирование создания и обновления пользователя администратором."""
     mock_db = AsyncMock(spec=AsyncSession)
-    # 1. Проверка уникальности (пользователя нет)
+    # Проверка существования ограничена одной строкой, даже когда
+    # username и email могли бы совпасть с разными аккаунтами.
+    mock_db.scalar.return_value = None
     mock_db.execute.side_effect = [
-        MagicMock(scalar_one_or_none=MagicMock(return_value=None)),  # unique check
         MagicMock(scalar_one_or_none=MagicMock(return_value=None)),  # select Role
         MagicMock(
             scalar_one_or_none=MagicMock(
@@ -122,6 +123,9 @@ async def test_admin_service_create_and_update_user():
     )
     assert created.username == "newuser"
     assert created.email == "new@alxprgs.tech"
+    mock_db.scalar.assert_awaited_once()
+    statement = mock_db.scalar.await_args.args[0]
+    assert "LIMIT" in str(statement)
 
 
 @pytest.mark.asyncio
