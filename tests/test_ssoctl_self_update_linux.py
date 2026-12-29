@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -216,15 +217,40 @@ def test_repeated_updates_never_overwrite_a_backup(operator, monkeypatch):
             return datetime(2026, 10, 30, 12, 0, 0, tzinfo=timezone.utc)
 
     monkeypatch.setattr(ctl._fs, "datetime", FrozenDateTime)
-    revisions = [variant(b"b"), variant(b"c"), variant(b"d"), variant(b"e"), variant(b"f")]
+    # Distinct deliveries have distinct, monotonically increasing identities.
+    # This fixture substitutes only the trusted download boundary.
+    revisions = [
+        re.sub(
+            rb'^(CTL_PROVENANCE = .*?"version": )"1\.4\.2"\}$',
+            lambda m: m[1] + f'"1.4.{version}"}}'.encode(),
+            SOURCE,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        for version in range(3, 8)
+    ]
+    assert len(set(revisions)) == 5 and all(candidate != SOURCE for candidate in revisions)
     for candidate in revisions:
         operator["downloads"]["candidate"] = delivery_for(candidate)
         ctl.self_update(None)
     backups = sorted((operator["state"] / "operator-backups").glob("*.bak"))
     assert len(backups) == 5
     assert len({backup.name for backup in backups}) == 5
-    assert operator["path"].read_bytes() == variant(b"f")
+    assert operator["path"].read_bytes() == revisions[-1]
     assert not candidate_temps(operator["root"])
+
+
+def test_repeat_identity_with_different_bytes_is_refused(operator):
+    ctl.self_update(None)
+    floor = operator["state"] / "operator-high-water.json"
+    previous_floor = floor.read_bytes()
+    backups = set((operator["state"] / "operator-backups").glob("*.bak"))
+    operator["downloads"]["candidate"] = delivery_for(variant(b"conflicting identity"))
+    with pytest.raises(ctl.OperationError, match="digest differs"):
+        ctl.self_update(None)
+    assert operator["path"].read_bytes() == SOURCE
+    assert floor.read_bytes() == previous_floor
+    assert set((operator["state"] / "operator-backups").glob("*.bak")) == backups
 
 
 def test_shared_flock_serializes_operator_operations(operator):

@@ -157,8 +157,8 @@ async def deny(
 ) -> StepUpDenyResponse:
     _no_store(response)
     user, session = actor
-    await step_up_service.deny(db, user, session, request_token, settings)
-    return StepUpDenyResponse(status="denied")
+    result = await step_up_service.deny(db, user, session, request_token, settings)
+    return StepUpDenyResponse(status="denied", redirect_to=result.get("redirect_to"))
 
 
 @router.post("/redeem", response_model=StepUpProofResponse)

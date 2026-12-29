@@ -4,11 +4,17 @@ import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.core.limits import (
+    EMAIL_MAX_LENGTH,
+    ROLE_DESCRIPTION_MAX_LENGTH,
+    ROLE_NAME_MAX_LENGTH,
+    USERNAME_MAX_LENGTH,
+)
 
 if TYPE_CHECKING:
     from app.models.mfa import RecoveryCode, TOTPCredential, WebAuthnCredential
@@ -33,8 +39,12 @@ class UserRole(Base):
 class Role(Base):
     __tablename__ = "roles"
 
-    name: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
-    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    name: Mapped[str] = mapped_column(
+        String(ROLE_NAME_MAX_LENGTH), unique=True, index=True, nullable=False
+    )
+    description: Mapped[str | None] = mapped_column(
+        String(ROLE_DESCRIPTION_MAX_LENGTH), nullable=True
+    )
 
     users: Mapped[list[User]] = relationship(
         "User",
@@ -60,8 +70,12 @@ class User(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
-    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    username: Mapped[str] = mapped_column(
+        String(USERNAME_MAX_LENGTH), unique=True, index=True, nullable=False
+    )
+    email: Mapped[str] = mapped_column(
+        String(EMAIL_MAX_LENGTH), unique=True, index=True, nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_superuser: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -107,6 +121,10 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+
+
+# Canonical email identity is enforced by PostgreSQL even for paths that bypass services.
+Index("uq_users_email_lower", func.lower(User.email), unique=True)
 
 
 class PasswordCredential(Base):

@@ -1,5 +1,17 @@
 # Приёмка ALXPRGS SSO
 
+## SSO-AUDIT-BACKLOG-01 (этап 1/5) — локальная проверка 26.12.2026
+
+Ветка `new/sso-audit-backlog` от `origin/main` `ad327df`; code commit `68aeacd`, Draft PR #74. Реализованы Issues #48, #49, #50, #51, #57: безопасный JSON 503 для временной недоступности БД, устойчивость `AuthContext` к 5xx/network, канонизация email с миграцией `0017_canonical_email_uniqueness` и лимитами схем, актуализация migration head и docs-check. Матрица и доказательства — [docs/tasks/sso-audit-backlog/README.md](tasks/sso-audit-backlog/README.md) и [evidence.md](tasks/sso-audit-backlog/evidence.md), ADR-0040/0041, Playwright-скриншоты в `docs/tasks/sso-audit-backlog/screenshots/`.
+
+Локально: Ruff/format, mypy 86 files; unit 76/58/8; PostgreSQL новые 8 + recovery 1 + bootstrap/identity 9 + registration/email/privacy 4; migrations fresh/0016→0017/collision; frontend lint/typecheck/typecheck:tests/unit 20/components 85/build; Playwright 1 passed. Full hosted CI, merge, release, deploy и production не выполнялись; общая production-приёмка остаётся открытой и эти результаты её не подменяют.
+
+## SSO-AUDIT-BACKLOG-01 (этап 3/5) — локальная проверка 27.12.2026
+
+Ветка `new/sso-audit-backlog` от `origin/main` `ad327df`; code commit `c25a5c5f13d5e496097336828dbae7268a53c9cd`, Draft PR #74. Реализованы Issues #55, #58, #59, #60, #65: фактические роли PATCH admin users по PostgreSQL, обновление assurance/профиля после смены пароля без reload, последовательный StepUpPage password→второй фактор, условное нейтральное сообщение resend регистрации, честный lifecycle/аудит email verification без раскрытия аккаунта публично. Матрица и доказательства — [stage-3/README.md](tasks/sso-audit-backlog/stage-3/README.md), [evidence.md](tasks/sso-audit-backlog/stage-3/evidence.md), 10 визуальных скриншотов в `tasks/sso-audit-backlog/stage-3/screenshots/` (desktop/mobile, light/dark, проверены визуально).
+
+Локально: Ruff check/format 299 files; mypy 87 files; non-postgres 783 passed + lifecycle 1 passed; новые PG 15 passed; регрессии PG 9+12 passed; fresh migration 0001→0017; frontend lint/typecheck/typecheck:tests/unit 20/components 95/build; Playwright 7 passed; telemetry browser 9 passed; secret scan 4 pre-existing. Hosted CI вручную не запускался; merge/release/deploy/production, реальные рассылки и закрытие Issues не выполнялись. Общая production-приёмка остаётся открытой.
+
 ## DEPLOY-EC2-01 — локальная проверка 25.10.2026
 
 Ветка `new/ec2-deployment`, рабочее дерево; это не опубликованный release и не remote CI.
@@ -31,7 +43,7 @@ multiprocessing worker был несовместим с Python3.14 forkserver; �
 это не браузерная production-проверка SSO. Код сервера/SDK/frontend и их существующие security
 tests не изменялись; общий приёмочный набор приложения не подменяется этими результатами.
 
-Продукт 0.2.0. Актуальная методика: [03-test-procedure](03-test-procedure.md), [подготовка](testing/README.md), [чек-лист](testing/manual-checklist.md). Результаты ниже исторические: относятся к указанной ревизии и стенду, не подтверждают текущий production. Очистка DOC-CLEANUP-02 не повторяла runtime-проверки.
+Указанные ниже исторические кампании выполнялись на продукте 0.2.0. Актуальная методика: [03-test-procedure](03-test-procedure.md), [подготовка](testing/README.md), [чек-лист](testing/manual-checklist.md). Результаты ниже исторические: относятся к указанной ревизии и стенду, не подтверждают текущий production. Очистка DOC-CLEANUP-02 не повторяла runtime-проверки.
 
 ## Матрица текущей приёмки
 
@@ -42,7 +54,7 @@ tests не изменялись; общий приёмочный набор пр
 | Сборка и качество | Ruff/types/pytest, frontend lint/types/component/build, чисто установленный SDK wheel/sdist и примеры |
 | БД и эксплуатация | Реальная PostgreSQL, миграции до head, сохранение данных/roles/drift, backup/restore на отдельной БД, health/readiness и Compose |
 | OIDC и сессии | Два RP, PKCE/state/nonce/claims/redirect, code/refresh replay и races, logout, read grant и одноразовые mutation proofs |
-| Email и MFA | Обязательная email-confirmation до самостоятельного создания пользователя; три MFA default-off API, enabled TOTP/UV Passkey/recovery negatives |
+| Email и MFA | Обязательная email-confirmation до самостоятельного создания пользователя; explicit-disabled API аварийного профиля; в штатной конфигурации три MFA-функции доступны по умолчанию, enabled TOTP/UV Passkey/recovery negatives |
 | Авторизация/privacy | RBAC/IDOR/last-admin/CSRF/Origin/security revision, consent/deletion/retention/restore journal, telemetry redaction |
 | CI/release/security | Exact SHA/tag, обязательные gates/scans, hashes/SBOM/provenance, manifest/checksums; EC2 CD разрешён 25.10.2026; live-приёмка отдельно |
 | Внешняя production-приёмка | Live providers, sender registration, public TLS/DNS/IAM/secret custody/storage/alerts/load/OIF и owner credential review |
@@ -250,3 +262,22 @@ Self-audit (не независимый аудит): проверены admin AP
 | Secret scan | `scripts/check_secret_scan.py --self-test` — см. final-verification |
 
 Ограничения: локальный Windows-стенд не содержит `psql`/`pg_dump` — соответствующие migration/backup тесты остаются environment-only и проверяются Linux CI; CodeScene live-gates, Firefox/WebKit, внешние SES/Resend/Sentry, публичный TLS/DNS и production load не проверялись. GitHub Actions для финального HEAD — после push; локальные PASS не заменяют remote CI.
+
+
+## ISSUE-30-STEPUP-ADMIN-01 — локальная приёмка SSO-исправлений 2026-12-26
+
+Ветка `new/issue-30-step-up-redirects` от `origin/main` `ad327dfb4fb1519a1e41c4e9dd23bde0b038550e`, Draft PR https://github.com/alxprgstech/sso/pull/73 (code commit `3999fbc`). Закрыты SSO-части аудита Issue #30: P2-02 (redirect URI lifecycle), P3-01 (возврат отмены hosted step-up), P3-02 (минимизация description/ПД), ADR-0039. Production-клиенты, секреты, DNS, EC2/ALX-3/CTL, GitHub CI и release не затрагивались; merge/deploy не выполнялись.
+
+| Проверка | Фактический результат |
+| --- | --- |
+| Targeted pytest: `tests/integration/test_external_step_up_pg.py`, `test_admin_redirect_uris_pg.py`, `test_admin_authorization_order_pg.py`, `tests/test_admin_api.py`, `tests/test_step_up_policy.py`, `tests/test_documented_api_contract.py`, `packages/python-sdk/tests/test_step_up_sdk.py` | **36 passed** на отдельной мигрированной PostgreSQL 16.10 с test marker |
+| Полный `pytest -v tests/` в локальном Linux-контейнере (`python:3.12-slim-bookworm` + PostgreSQL 16.10, hashed lock, test marker) | **940 passed, 16 skipped, 5 deselected, 28 subtests passed** (175.65s); 16 skipped — Windows-only PowerShell reset/start tests (`unittest.skipUnless(sys.platform == "win32")`), покрыты Windows safety-набором; 5 deselected — opt-in `email_external` (реальная SES/Testmail доставка вне локального контура) |
+| Windows safety suite (PowerShell 5.1 и pwsh 7) | **90 passed, 3 deselected, 4 subtests passed** (23.92s) |
+| Дополнительные профили | disabled fail-closed **4 passed**; enabled MFA/verified-email group **20 passed** |
+| Ruff check / ruff format --check / mypy | PASS (280 files проверены format, mypy 84 files); изменённые и остальные файлы отформатированы |
+| `bump_version.py check`, `hashed_locks.py`, `runtime_lock.py --check`, `build_lock.py --check`, `pip check` | PASS |
+| `check_secret_scan.py --self-test` | Synthetic control rejected; 0 новых кандидатов в изменённых/новых файлах; остаются только pre-existing `.agent-context/` кандидаты из открытого PR #72, baseline не менялся |
+| Frontend: lint, typecheck, typecheck:tests, test:unit, test:components, build | PASS; unit 20, components 79 (включая `StepUpPage.component.test.tsx`: cancel redirect_to/error/state), production build PASS |
+| Реальный локальный MP+SSO+PostgreSQL E2E | 44 browser checks + 36 DB checks PASS: redirect URIs существующего клиента, отмена hosted step-up возвращает на карточку с `error=access_denied`, password+TOTP, proof consume/redeem, описание без ФИО/ПД, аудит redirects, SSO-аккаунт сохранён |
+
+Ограничения: реальные SES/Testmail (`5 deselected` `email_external`), GitHub Actions CI, CodeScene, Linux/Playwright-матрица (кроме локального E2E выше) и production-акцепт остаются на независимую проверку; hosted CI вручную не запускался. Диагностика/значения секретов не выводились.

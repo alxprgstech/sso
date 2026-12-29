@@ -23,6 +23,7 @@
 - При `401 reauthentication_required` автоматически запрашивает proof через диалог и повторяет запрос один раз (`allowReauthentication=false` при повторе).
 - Session-read grant для `GET /api/v1/auth/sessions` хранится в tab-scoped `sessionStorage` (`alxprgs.sso.sessions-read-grant.v1`), только для чтения; очищается при смене CSRF/сессии/ошибке.
 - Ошибки типизированы (`ApiError` со `status`, `code`, `route`, `retryAfter`); route канонизируется для телеметрии.
+- `AuthContext.refreshUser` сбрасывает `user` только на `401`; для `5xx`/network/`403` сохраняет текущего пользователя, выставляет `sessionError` и показывает `SessionNotice` с кнопкой «Повторить» (восстановление без reload). `LoginPage` принимает identifier до 255 символов; статусы `403` не маскируются.
 - Ошибки парсинга JSON → `invalid_response` (contract failure в телеметрию).
 
 ## Ключевые страницы

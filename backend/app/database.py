@@ -4,6 +4,7 @@ import asyncio
 import sys
 import uuid
 from collections.abc import AsyncGenerator
+from contextlib import suppress
 from datetime import datetime, timezone
 
 # На платформе Windows для работы async psycopg требуется SelectorEventLoop
@@ -52,6 +53,17 @@ class Base(TimestampedBase):
 
 
 settings = get_settings()
+DATABASE_CONNECT_TIMEOUT_SECONDS = 5
+
+
+def connect_args_for_database_url(url: str) -> dict[str, int]:
+    """Bound connection establishment for drivers that otherwise wait indefinitely."""
+    if url.startswith("postgresql+asyncpg"):
+        return {"timeout": DATABASE_CONNECT_TIMEOUT_SECONDS}
+    if url.startswith(("postgresql+psycopg", "postgresql://")):
+        return {"connect_timeout": DATABASE_CONNECT_TIMEOUT_SECONDS}
+    return {}
+
 
 engine = create_async_engine(
     settings.DATABASE_URL,
@@ -59,6 +71,7 @@ engine = create_async_engine(
     hide_parameters=True,
     future=True,
     pool_pre_ping=True,
+    connect_args=connect_args_for_database_url(settings.DATABASE_URL),
 )
 
 async_session_maker = async_sessionmaker(
@@ -75,7 +88,11 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         try:
             yield session
         except Exception:
-            await session.rollback()
+            # A broken connection can make rollback fail too; never replace the
+            # original database error or leak driver details into the response.
+            with suppress(Exception):
+                await session.rollback()
             raise
         finally:
-            await session.close()
+            with suppress(Exception):
+                await session.close()

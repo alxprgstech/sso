@@ -123,7 +123,10 @@ async def test_oidc_admin_role_requires_session_assurance_pg(
             session_token_hash=hash_token(raw),
             expires_at=now + timedelta(hours=1),
             last_activity_at=now,
-            purpose="admin_mfa_enrollment",
+            # A legacy, otherwise full grant without assurance still must never
+            # gain admin on exchange, refresh or UserInfo. Restricted onboarding
+            # sessions, tested separately, may not obtain a grant at all.
+            purpose="full",
             security_revision=user.security_revision,
             auth_time=now,
             mfa_verified=False,

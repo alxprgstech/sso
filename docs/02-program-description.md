@@ -91,4 +91,4 @@
 
 ## Текущий состав
 
-Регистрация создаёт pending заявку; email-confirmation атомарно создаёт пользователя. Privacy/security revision/reauthentication — отдельные сервисы. Frontend: Router 7, Tailwind 4, Vite 8; SDK независим. Head: 0010_registration_session. [Архитектура](architecture.md), [API](api.md), [данные](data-model.md), [frontend](frontend.md).
+Регистрация создаёт pending заявку; email-confirmation атомарно создаёт пользователя. Privacy/security revision/reauthentication — отдельные сервисы. Frontend: Router 7, Tailwind 4, Vite 8; SDK независим. Head: `0017_canonical_email_uniqueness` (источник истины — `backend/app/core/database_policy.py::SCHEMA_REVISION`; основная команда — `alembic upgrade head`). [Архитектура](architecture.md), [API](api.md), [данные](data-model.md), [frontend](frontend.md).

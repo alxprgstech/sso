@@ -1,0 +1,42 @@
+[package]
+name = "alxprgs-sso"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Typed, fail-closed client for ALXPRGS SSO"
+license = "LicenseRef-Proprietary"
+publish = false
+repository = "https://github.com/alxprgstech/sso"
+[features]
+default = ["client"]
+client = ["dep:serde_json","dep:reqwest","dep:tokio","dep:jsonwebtoken","dep:base64","dep:rand","dep:sha2","dep:subtle","dep:url","dep:time","dep:uuid"]
+axum = ["client","dep:axum","dep:tower-layer","dep:tower-service"]
+tracing = ["client","dep:tracing"]
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = {version="1",optional=true}
+thiserror = "2"
+zeroize = "1"
+reqwest = {version = "0.12.28", default-features = false,features=["rustls-tls","json"],optional=true}
+tokio = {version = "1",features=["sync","time"],optional=true}
+jsonwebtoken = {version = "9.3.1",default-features=false,optional=true}
+base64 = {version="0.22",optional=true}
+rand = {version="0.8",optional=true}
+sha2 = {version="0.10",optional=true}
+subtle = {version="2",optional=true}
+url = {version="2",optional=true}
+time = {version="0.3.55", default-features=false,features=["parsing"],optional=true}
+uuid = {version="1",optional=true}
+axum = {version="0.8", default-features=false,features=["json"],optional=true}
+tower-layer = {version="0.3",optional=true}
+tower-service = {version="0.3",optional=true}
+tracing = {version="0.1",optional=true}
+[dev-dependencies]
+tokio = {version="1",features=["rt","macros","net","io-util","sync","time"]}
+tower = {version="0.5",features=["util"]}
+[[example]]
+name="contract_vectors"
+required-features=["client"]
+[[example]]
+name="contract_flow"
+required-features=["client"]

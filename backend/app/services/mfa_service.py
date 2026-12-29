@@ -18,6 +18,7 @@ from webauthn.helpers.structs import (
 
 from app.config import Settings, get_settings
 from app.core.credential_ids import canonical_credential_id
+from app.core.identity import canonical_email
 from app.core.exceptions import (
     AuthenticationException,
 )
@@ -67,6 +68,8 @@ __all__ = [
     "WebAuthnContext",
     "PasskeyRegistration",
     "PasskeyAuthentication",
+    "PURPOSE_EVENTS",
+    "passkey_event_type",
     "EmailVerificationService",
     "sent_emails_sink",
     "encrypt_totp_secret",
@@ -74,6 +77,23 @@ __all__ = [
     "_cred_id_to_bytes",
     "totp_step_usable",
 ]
+
+# Purpose is server-selected at every call site. Keep the audit vocabulary closed:
+# an unknown purpose must stay neutral instead of looking like account deletion.
+PURPOSE_EVENTS: dict[str, str] = {
+    "authentication": "passkey_login_success",
+    "session_elevation": "session_mfa_elevated",
+    "security_reauth": "passkey_reauth_verified",
+    "external_step_up": "external_step_up_passkey_verified",
+    "deletion_request": "deletion_factor_verified",
+    "deletion_cancel": "deletion_factor_verified",
+}
+NEUTRAL_PASSKEY_EVENT = "passkey_factor_verified"
+
+
+def passkey_event_type(purpose: str) -> str:
+    return PURPOSE_EVENTS.get(purpose, NEUTRAL_PASSKEY_EVENT)
+
 
 settings = get_settings()
 
@@ -345,11 +365,9 @@ class WebAuthnService:
 
         db.add(
             AuditEvent(
-                event_type="passkey_login_success"
-                if purpose == "authentication"
-                else "deletion_factor_verified",
+                event_type=passkey_event_type(purpose),
                 user_id=user.id,
-                details={},
+                details={"method": "passkey"} if purpose == "session_elevation" else {},
             )
         )
         await db.flush()
@@ -431,12 +449,10 @@ class EmailVerificationService:
     ) -> str:
         """Send a six-digit code and an independent one-use link for an existing user."""
         active_settings = settings or get_settings()
+        email = canonical_email(email)
         user = await lock_user(db, user.id)
         if not user.is_active:
             raise AuthenticationException("Аккаунт недоступен")
-        await db.execute(
-            delete(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)
-        )
         raw_token = generate_random_token(32)
         code = new_code()
         now = datetime.now(timezone.utc)
@@ -450,8 +466,6 @@ class EmailVerificationService:
             security_revision=revision(user),
         )
         tok.code_hash = code_hash(active_settings, tok.id, code)
-        db.add(tok)
-        await db.commit()
         message = build_message(
             to_email=email,
             username=user.username,
@@ -461,6 +475,26 @@ class EmailVerificationService:
             details=details or {},
             settings=active_settings,
         )
+        try:
+            await deliver_message(message, active_settings)
+        except SESEmailDeliveryError as error:
+            from app.telemetry import capture_infrastructure_failure
+
+            capture_infrastructure_failure(error, "email_delivery")
+            # No new token is stored for an undelivered message; any previous
+            # token is left unchanged so a retry does not invent a second
+            # unverified credential. The failure audit commits independently.
+            await AuditService.log_event(
+                db,
+                event_type="email_delivery_failed",
+                user_id=user.id,
+                details={"reason": error.reason, "provider": active_settings.EMAIL_PROVIDER},
+            )
+            raise
+        await db.execute(
+            delete(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)
+        )
+        db.add(tok)
         if active_settings.ENVIRONMENT == "testing":
             sent_emails_sink.append(
                 {
@@ -471,18 +505,6 @@ class EmailVerificationService:
                     "challenge_id": str(tok.id),
                     "timestamp": now.isoformat(),
                 }
-            )
-        try:
-            await deliver_message(message, active_settings)
-        except SESEmailDeliveryError as error:
-            from app.telemetry import capture_infrastructure_failure
-
-            capture_infrastructure_failure(error, "email_delivery")
-            await AuditService.log_event(
-                db,
-                event_type="email_delivery_failed",
-                user_id=user.id,
-                details={"reason": error.reason, "provider": active_settings.EMAIL_PROVIDER},
             )
         await AuditService.log_event(db, event_type="email_verification_requested", user_id=user.id)
         return raw_token
@@ -517,10 +539,11 @@ class EmailVerificationService:
 
     @staticmethod
     async def confirm_code(db: AsyncSession, email: str, code: str, settings: Settings) -> bool:
+        canonical = canonical_email(email)
         candidate = await db.scalar(
             select(EmailVerificationToken)
             .where(
-                EmailVerificationToken.email == email.strip().lower(),
+                EmailVerificationToken.email == canonical,
                 EmailVerificationToken.is_used.is_(False),
             )
             .order_by(EmailVerificationToken.created_at.desc())
@@ -532,7 +555,7 @@ class EmailVerificationService:
         tok = await db.scalar(
             select(EmailVerificationToken)
             .where(
-                EmailVerificationToken.email == email.strip().lower(),
+                EmailVerificationToken.email == canonical,
                 EmailVerificationToken.is_used.is_(False),
             )
             .order_by(EmailVerificationToken.created_at.desc())
@@ -558,11 +581,13 @@ class EmailVerificationService:
         if not user.is_active or tok.security_revision != revision(user):
             return False
         tok.is_used = True
-        if user.email != tok.email:
+        target_email = canonical_email(tok.email)
+        if canonical_email(user.email) != target_email:
             from app.services.notification_service import enqueue
 
             enqueue(db, user, "email_changed")
-        user.email = tok.email
+        tok.email = target_email
+        user.email = target_email
         user.email_verified = True
         try:
             await db.flush()

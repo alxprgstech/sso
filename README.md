@@ -106,9 +106,9 @@ docker compose exec -it backend python -m app.cli.bootstrap_admin
 - Личный кабинет: профиль, смена пароля, мониторинг и мгновенный отзыв активных сессий;
 - Панель администратора: управление пользователями, регистрация OIDC-клиентов с однократным показом секрета (USR-09), журнал аудита в реальном времени, управление режимом регистрации.
 
-### 2.4. Python SDK `alxprgs-sso` (`packages/python-sdk/`)
+### 2.4. SDK `alxprgs-sso` для Python и Rust
 - Полная изоляция от внутренних модулей сервера ([правила архитектуры и SDK](docs/agent-policies.md#1-архитектура-и-качество-кода));
-- Кэширование JWKS с TTL и криптографическая проверка RS256 токенов;
+- Async-first Python SDK (`packages/python-sdk/`) и Rust SDK (`packages/rust-sdk/`, MSRV 1.100.0); строгий RS256/JWKS, конечный кэш, discovery, PKCE/state/nonce, step-up; общий [контракт](spec/sdk/README.md) и [проверки совместимости](spec/sdk/compatibility.md);
 - Интеграция с FastAPI (`SSOFastAPISecurity`, зависимости `get_current_user`, `require_role`);
 - Два демонстрационных клиента в `examples/client1` и `examples/client2`, демонстрирующих бесшовный SSO.
 
@@ -204,7 +204,7 @@ npm audit --audit-level=high
 - `docs/05-system-programmer-guide.md`: Руководство системного программиста (ГОСТ 19.503-79);
 - `docs/06-programmer-guide.md`: Руководство программиста (ГОСТ 19.504-79);
 - `docs/api.md`: Спецификация API (OIDC, Auth, Registration, Admin);
-- `docs/sdk.md`: Документация Python SDK `alxprgs-sso`;
+- `docs/sdk.md`: Документация SDK `alxprgs-sso` для Python и Rust;
 - `docs/operations.md`: Руководство по эксплуатации (backup, restore, key rotation);
 - `docs/acceptance.md`: Сводный реестр актов приёмки продукта.
 
@@ -231,7 +231,7 @@ commit SHA, поэтому новый коммит не сбрасывает к�
 
 Публичные проектные документы доступны на `/privacy`, `/terms`, `/cookies`, `/data-consent`. Регистрация требует отдельных условий и согласия; существующие пользователи принимают актуальные версии после входа. Браузерная диагностика выключена до opt-in, Replay требует отдельного staging-разрешения. Отказ не мешает входу.
 
-Удаление — через 14 дней, с отменой до назначенного срока и новой обычной заявкой через 7 дней после отмены. На время ожидания доступ ограничен управлением удалением. Audit 90 дней, backup/журнал 30 дней; восстановление требует свежего журнала удалений. Перед запуском примените все миграции до `0010_registration_session` выделенной миграционной ролью. [Правила и ограничения](docs/privacy.md), [API](docs/api.md), [эксплуатация](docs/operations.md). Реквизиты оператора и production-инфраструктура требуют подтверждения; проектные тексты не заявляют юридическое соответствие.
+Удаление — через 14 дней, с отменой до назначенного срока и новой обычной заявкой через 7 дней после отмены. На время ожидания доступ ограничен управлением удалением. Audit 90 дней, backup/журнал 30 дней; восстановление требует свежего журнала удалений. Перед запуском выполните `alembic upgrade head` (текущий head — `0017_canonical_email_uniqueness`, источник истины — `database_policy.SCHEMA_REVISION`) выделенной миграционной ролью. [Правила и ограничения](docs/privacy.md), [API](docs/api.md), [эксплуатация](docs/operations.md). Реквизиты оператора и production-инфраструктура требуют подтверждения; проектные тексты не заявляют юридическое соответствие.
 
 
 ## Оформление web-интерфейса
@@ -252,13 +252,15 @@ Frontend использует React Router7, Tailwind4 и семантическ
 
 ## Cross-application step-up (0.3.0)
 
-Доверенное внешнее приложение может запросить hosted подтверждение одной конкретной операции. RP backend создаёт challenge через confidential client authentication, браузер проходит password/TOTP/Passkey на стороне SSO, после чего backend погашает одноразовый code с PKCE и получает короткоживущий `external_step_up_proof` JWT. Proof привязан к client/subject/action/payload/redirect/session/security revision и не является Access/ID Token. Существующий OIDC login и внутренний `X-Reauthentication` не изменены; feature и per-client policy выключены по умолчанию. Требуется миграция `0015_external_step_up`. SDK 0.3.0 добавляет `create_step_up_request`, `build_step_up_url`, `consume_step_up_proof`; пример RP — [examples/step_up_rp.py](examples/step_up_rp.py). Порядок активации — [migration](docs/migration.md#0015_external_step_up--external-stepup-01).
+*Историческое описание релиза 0.3.0; актуальная установка всегда выполняет `alembic upgrade head`.*
+
+Доверенное внешнее приложение может запросить hosted подтверждение одной конкретной операции. RP backend создаёт challenge через confidential client authentication, браузер проходит password/TOTP/Passkey на стороне SSO, после чего backend погашает одноразовый code с PKCE и получает короткоживущий `external_step_up_proof` JWT. Proof привязан к client/subject/action/payload/redirect/session/security revision и не является Access/ID Token. Существующий OIDC login и внутренний `X-Reauthentication` не изменены; feature и per-client policy выключены по умолчанию. Историческая миграция 0.3.0 — `0015_external_step_up` (текущий head — `0017_canonical_email_uniqueness`). SDK 0.3.0 добавляет `create_step_up_request`, `build_step_up_url`, `consume_step_up_proof`; пример RP — [examples/step_up_rp.py](examples/step_up_rp.py). Порядок активации — [migration](docs/migration.md#0015_external_step_up--external-stepup-01).
 
 ## Исправления безопасности в Unreleased
 
 Gmail action требует секрет письма и Google bearer; Passkey lookup использует canonical ID. Просмотр сессий требует password/MFA подтверждение на пять минут; read grant сохраняется в tab-scoped `sessionStorage` и переживает reload, mutation-proof всегда одноразовый и не кэшируется. Отзыв — отдельный одноразовый proof; обычный logout доступен как прежде.
 
-Аудит 26.10.2026: повторно использованный TOTP-шаг возвращает `401 totp_code_reused` с `Retry-After` и не расходует failed-attempt budget (код по-прежнему нельзя принять дважды); reauth-диалог ставит конкурентные операции в очередь; смена режима регистрации подтверждается один раз (пароль + второй фактор), без повторного ввода пароля в форме; admin RBAC проверяется до reauth-челленджа. Зависимости и frontend image обновлены (pip-audit/npm audit/Trivy чисты). Требуются миграции до `0015_external_step_up`; новых миграций аудит не добавляет. Отчёты — [docs/audit](docs/audit/2026-10-26-full-audit-summary.md), решение — [ADR-0034](docs/adr/0034-reauthentication-ux-and-session-read-grant.md).
+Аудит 26.10.2026: повторно использованный TOTP-шаг возвращает `401 totp_code_reused` с `Retry-After` и не расходует failed-attempt budget (код по-прежнему нельзя принять дважды); reauth-диалог ставит конкурентные операции в очередь; смена режима регистрации подтверждается один раз (пароль + второй фактор), без повторного ввода пароля в форме; admin RBAC проверяется до reauth-челленджа. Зависимости и frontend image обновлены (pip-audit/npm audit/Trivy чисты). Историческое примечание аудита: на дату 26.10.2026 требовались миграции до `0015_external_step_up`; в текущей схеме основной командой остаётся `alembic upgrade head`, head — `0017_canonical_email_uniqueness`. Отчёты — [docs/audit](docs/audit/2026-10-26-full-audit-summary.md), решение — [ADR-0034](docs/adr/0034-reauthentication-ux-and-session-read-grant.md).
 
 Установка выбранных Python dependencies: `python -m pip install --require-hashes -r requirements-lock-hashed.txt`; затем локальный backend/SDK отдельно с `--no-deps --no-build-isolation`. Docker использует соответствующие build/runtime hashed companions. Проверка согласованности: `python scripts/hashed_locks.py`.
 
@@ -269,3 +271,5 @@ SDK по умолчанию требует HTTPS и certificate verification. Д
 ## Развёртывание на EC2
 
 [Установка Ubuntu 26.04, nginx/Let’s Encrypt и автоматическое обновление main после CI](docs/ec2-deployment.md). Конфигурация подготовлена для выделенного EC2; публичная приёмка выполняется владельцем. Release publication для обновления не требуется.
+
+Публичные правовые документы доступны также как UTF-8 Markdown, например `/privacy?ai_mode=1`. Только четыре публичных страницы поддерживают этот режим; вход, OAuth/OIDC, API и личный кабинет не меняются. См. [HTTP-контракт](docs/api.md#публичные-документы-html-и-markdown).

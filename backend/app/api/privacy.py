@@ -8,12 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     generate_csrf_token,
-    get_cookie_name,
     get_current_session,
     get_current_user,
     verify_csrf,
 )
 from app.config import Settings, get_settings
+from app.core.cookies import AuthCookiePolicy, clear_auth_cookie, set_auth_cookie
 from app.database import get_db
 from app.legal import DOCUMENTS, REQUIRED_DOCUMENTS
 from app.models.session import Session
@@ -135,15 +135,7 @@ async def request_deletion(
     result, raw = await privacy.request_deletion(
         db, context.user, context.session, payload.authorization
     )
-    response.set_cookie(
-        get_cookie_name(settings, request),
-        raw,
-        httponly=True,
-        secure=request.url.scheme == "https" or settings.ENVIRONMENT == "production",
-        samesite="lax",
-        path="/",
-        max_age=3600,
-    )
+    set_auth_cookie(response, AuthCookiePolicy(request, settings), raw, max_age=3600)
     # Re-read the new limited session to bind the next CSRF proof to its ID.
     from sqlalchemy import select
 
@@ -168,5 +160,5 @@ async def cancel_deletion(
     result = await privacy.cancel_deletion(
         context.db, context.user, context.session, payload.authorization
     )
-    response.delete_cookie(get_cookie_name(context.settings, request), path="/")
+    clear_auth_cookie(response, request, context.settings)
     return result

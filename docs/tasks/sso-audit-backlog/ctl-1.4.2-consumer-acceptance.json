@@ -1,0 +1,38 @@
+{
+  "state": "SIGNED_CONSUMER_ACCEPTANCE_PASSED",
+  "export_receipt": {
+    "state": "SIGNED_PIN_EXPORT_ONLY",
+    "record": {
+      "format": 1,
+      "target": "sso",
+      "tool": "ssoctl.py",
+      "project": "sso",
+      "ctl_repository": "alxprgstech/ctl",
+      "ctl_delivery_commit": "16a782f7f9c16ed9156fb7c9a8c6606ee0b809db",
+      "ctl_source_commit": "5f9035903feacbcd818a5ab660a8abcb1ba5029b",
+      "ctl_version": "1.4.2",
+      "artifact_path": "dist/ssoctl",
+      "sha256": "c704992e6d54248017a98a78ee299e2db8073a83219d38f6f1d4d40f33fe79bc",
+      "content_sha256": "7a08aa8d18458deb6354162b4f56be71a6615e9e064c31fad08c5d6d8621e8ce",
+      "installed_path": "/opt/alxprgs-sso/tools/ssoctl.py",
+      "notes": [
+        "Generated artifact: never edit deploy/ec2/operator/ssoctl.py by hand.",
+        "Re-pin with the signed release procedure in the ctl repository (docs/integration.md).",
+        "ctl_delivery_commit must be re-checked before merge after any ctl squash or rebase."
+      ]
+    },
+    "manifest_sha256": "04dc3a695e2aa3df5dbb5de60792478d3fa573db19784a63b45dccc1e1e12485",
+    "signature_sha256": "19563effb61cb5bb94bb7837ec09f0149e376e9e49c22a21fff210687ead9888",
+    "public_key_sha256": "143ee63919d28cb6f3e7983f157522f7283e8867dcf91136aaf11120a0dd7418"
+  },
+  "cases": [
+    "test_command_matrix_and_consumer_entrypoint",
+    "test_layout_selected_only_by_regular_marker",
+    "test_token_precedence_and_legacy_fallback",
+    "test_ec2_only_commands_refuse_on_alx3_before_mutation",
+    "test_alx3_only_commands_refuse_on_ec2_before_mutation",
+    "test_real_alx3_self_update_uses_isolated_state_and_path"
+  ],
+  "test_report_sha256": "d679838e0df866a9d37e119b090f01ba013769a5ac84c49b6e15986c5958b9b3",
+  "scope": "isolated consumer acceptance; no installation or production verification"
+}

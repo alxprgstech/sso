@@ -7,7 +7,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["src/**/*.{ts,tsx}", "e2e/**/*.ts", "public/theme/*.js", "vite.config.ts"],
+    files: ["src/**/*.{ts,tsx}", "e2e/**/*.ts", "public/theme/*.js", "vite.config.ts", "legal-representations.ts"],
     languageOptions: {
       globals: { ...globals.browser, ...globals.node },
     },

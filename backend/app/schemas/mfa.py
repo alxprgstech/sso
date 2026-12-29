@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.identity import EMAIL_MIN_LENGTH, EMAIL_PATTERN, canonical_email
+from app.core.limits import EMAIL_MAX_LENGTH, PASSKEY_NAME_MAX_LENGTH
 
 
 class TOTPSetupResponse(BaseModel):
@@ -21,7 +24,7 @@ class PasskeyRegistrationOptionsResponse(BaseModel):
 
 class PasskeyRegistrationVerifyRequest(BaseModel):
     credential: dict[str, Any]
-    name: str = Field(default="Passkey", min_length=1, max_length=255)
+    name: str = Field(default="Passkey", min_length=1, max_length=PASSKEY_NAME_MAX_LENGTH)
 
 
 class PasskeyAuthenticationOptionsResponse(BaseModel):
@@ -43,7 +46,14 @@ class RecoveryCodeVerifyRequest(BaseModel):
 
 
 class EmailVerificationRequest(BaseModel):
-    email: str | None = None
+    email: str | None = Field(
+        None, min_length=EMAIL_MIN_LENGTH, max_length=EMAIL_MAX_LENGTH, pattern=EMAIL_PATTERN
+    )
+
+    @field_validator("email")
+    @classmethod
+    def email_policy(cls, value: str | None) -> str | None:
+        return canonical_email(value) if value is not None else None
 
 
 class EmailVerificationConfirmRequest(BaseModel):
@@ -51,5 +61,15 @@ class EmailVerificationConfirmRequest(BaseModel):
 
 
 class EmailVerificationCodeConfirmRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=255)
+    email: str = Field(
+        ...,
+        min_length=EMAIL_MIN_LENGTH,
+        max_length=EMAIL_MAX_LENGTH,
+        pattern=EMAIL_PATTERN,
+    )
     code: str = Field(..., pattern=r"^[0-9]{6}$")
+
+    @field_validator("email")
+    @classmethod
+    def email_policy(cls, value: str) -> str:
+        return canonical_email(value)

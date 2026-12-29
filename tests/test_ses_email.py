@@ -265,12 +265,19 @@ async def test_ses_failure_audited_without_smtp_fallback(monkeypatch: pytest.Mon
     db.add = MagicMock()
     user = User(id=uuid.uuid4(), username="user", email="user@example.test", is_active=True)
     db.scalar.return_value = user
-    await EmailVerificationService.send_verification(db, user, user.email, _settings())
-    assert audit.await_args_list[0].kwargs["event_type"] == "email_delivery_failed"
-    assert audit.await_args_list[0].kwargs["details"] == {
+    with pytest.raises(ses_email.SESEmailDeliveryError):
+        await EmailVerificationService.send_verification(db, user, user.email, _settings())
+    assert audit.await_count == 1
+    assert audit.await_args.kwargs["event_type"] == "email_delivery_failed"
+    assert audit.await_args.kwargs["details"] == {
         "reason": "credentials_unavailable",
         "provider": "ses",
     }
+    assert all(
+        call.kwargs["event_type"] != "email_verification_requested"
+        for call in audit.await_args_list
+    )
+    db.add.assert_not_called()
 
 
 def test_email_verification_cannot_be_disabled() -> None:

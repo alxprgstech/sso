@@ -236,7 +236,11 @@ def test_sdk_fastapi_security_dependency_isolated():
         roles=["admin", "user"],
     )
 
-    with patch.object(client, "verify_access_token") as mock_verify:
+    with (
+        patch.object(client, "verify_access_token") as mock_verify,
+        patch.object(client, "validate_access_token") as mock_async_verify,
+    ):
+        mock_async_verify.side_effect = lambda token, *, audience: mock_verify(token)
         mock_verify.return_value = user_claims
 
         # 2. Обычный пользователь на защищенном эндпоинте -> 200 OK

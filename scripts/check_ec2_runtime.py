@@ -39,6 +39,21 @@ def run(*args: str, input: bytes | None = None) -> bytes:
     return result.stdout
 
 
+def prepare_app_env(ctl, release: Path) -> None:
+    # Production compose deliberately resets the process environment for root.
+    # This non-root rehearsal still needs its own Docker client and user plugins.
+    # Restore only their search locations, not caller credentials or image overrides.
+    runner = {key: os.environ.get(key) for key in ("HOME", "PATH")}
+    try:
+        ctl.compose(release, "config")
+    finally:
+        for key, value in runner.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
@@ -95,7 +110,7 @@ def main() -> None:
         "".join(f"{k}={json.dumps(v)}\n" for k, v in values.items()), encoding="utf-8"
     )
     ctl.CONFIG = config
-    ctl.compose(release, "config")  # Generates app.env without privileged DB credentials.
+    prepare_app_env(ctl, release)
     compose_file = release / "compose.yml"
     source = compose_file.read_text().replace("name: alxprgs-sso", f"name: {project}")
     source = source.replace("name: alxprgs-sso-data", f"name: {project}-data")

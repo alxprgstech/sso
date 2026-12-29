@@ -124,7 +124,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     try {
       setChallenge(await api.resendRegistration(challenge.challenge_id));
       setSuccess(
-        "Новый код отправлен. Предыдущий код и ссылка больше не действуют.",
+        "Если заявка ещё действительна, на почту отправлен новый код; предыдущий код и ссылка больше не действуют.",
       );
       setCode("");
     } catch (err: unknown) {

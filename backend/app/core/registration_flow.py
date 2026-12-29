@@ -3,12 +3,13 @@
 from fastapi import Request, Response
 
 from app.config import Settings
+from app.core.cookies import cookie_requires_secure
 
 
 def cookie_name(request: Request, settings: Settings) -> str:
     return (
         "__Host-alx_registration"
-        if (request.url.scheme == "https" or settings.ENVIRONMENT == "production")
+        if cookie_requires_secure(request, settings)
         else "alx_registration"
     )
 
@@ -26,7 +27,7 @@ def set_browser_secret(
         secret,
         max_age=3600,
         httponly=True,
-        secure=request.url.scheme == "https" or settings.ENVIRONMENT == "production",
+        secure=cookie_requires_secure(request, settings),
         samesite="lax",
         path="/",
     )

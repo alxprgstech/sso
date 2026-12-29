@@ -448,7 +448,7 @@ async def test_enabled_profile_recovery_codes_dependency_and_burn_pg(
 @pytest.mark.postgres
 @pytest.mark.asyncio
 async def test_enabled_profile_email_verification_and_enforcement_pg(
-    pg_session: AsyncSession, pg_client: httpx.AsyncClient
+    pg_session: AsyncSession, pg_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
     """
     QA-08, SEC-FLAG-07, REG-09: Подтверждение email и принудительное требование (REQUIRE_VERIFIED_EMAIL=true):
@@ -457,6 +457,11 @@ async def test_enabled_profile_email_verification_and_enforcement_pg(
     - Атомарное подтверждение email через /api/v1/mfa/email/confirm.
     - Успешный последующий вход.
     """
+
+    async def capture_delivery(message, settings):
+        return None
+
+    monkeypatch.setattr("app.services.mfa_service.deliver_message", capture_delivery)
 
     def _get_enabled_settings() -> Settings:
         current = get_settings()

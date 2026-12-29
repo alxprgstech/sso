@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
+from app.core.cookies import get_cookie_name
 from app.core.exceptions import (
     AuthenticationException,
     AuthorizationException,
@@ -19,13 +20,6 @@ from app.core.urls import origin
 from app.database import get_db
 from app.models.session import Session
 from app.models.user import User
-
-
-def get_cookie_name(settings: Settings, request: Request) -> str:
-    """Определяет имя cookie (с префиксом __Host- при HTTPS)."""
-    if request.url.scheme == "https" or settings.ENVIRONMENT == "production":
-        return settings.SESSION_COOKIE_NAME
-    return "alx_session"
 
 
 async def require_recent_reauthentication(
@@ -264,9 +258,11 @@ async def get_optional_current_user(
         return None
     try:
         session = await get_current_session(request, db, settings)
-        return await get_current_user(request, session, db, settings)
-    except Exception:
+    except AuthenticationException:
         return None
+    # An unavailable database or a rejected origin/authorization is not an
+    # anonymous request. Preserve its typed response and do not send mail.
+    return await get_current_user(request, session, db, settings)
 
 
 async def require_admin_user(

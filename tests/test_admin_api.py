@@ -1,6 +1,8 @@
 import os
 import sys
 import uuid
+from collections.abc import Callable
+from typing import NamedTuple
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -94,9 +96,10 @@ async def test_last_admin_protection():
 async def test_admin_service_create_and_update_user():
     """Тестирование создания и обновления пользователя администратором."""
     mock_db = AsyncMock(spec=AsyncSession)
-    # 1. Проверка уникальности (пользователя нет)
+    # Проверка существования ограничена одной строкой, даже когда
+    # username и email могли бы совпасть с разными аккаунтами.
+    mock_db.scalar.return_value = None
     mock_db.execute.side_effect = [
-        MagicMock(scalar_one_or_none=MagicMock(return_value=None)),  # unique check
         MagicMock(scalar_one_or_none=MagicMock(return_value=None)),  # select Role
         MagicMock(
             scalar_one_or_none=MagicMock(
@@ -122,6 +125,9 @@ async def test_admin_service_create_and_update_user():
     )
     assert created.username == "newuser"
     assert created.email == "new@alxprgs.tech"
+    mock_db.scalar.assert_awaited_once()
+    statement = mock_db.scalar.await_args.args[0]
+    assert "LIMIT" in str(statement)
 
 
 @pytest.mark.asyncio
@@ -166,3 +172,254 @@ async def test_admin_client_secret_shown_once():
     _, rotated_secret = await AdminService.rotate_client_secret(mock_db, "client_12345")
     assert rotated_secret is not None
     assert rotated_secret.startswith("sec_")
+
+
+class FacadeSignatureCase(NamedTuple):
+    method: Callable
+    required: tuple[str, ...]
+    optional: dict
+    annotations: tuple[str, ...]
+    result: str
+    keyword_only: tuple[str, ...] = ()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        FacadeSignatureCase(
+            AdminService.create_user,
+            ("db", "username", "email", "password"),
+            {"roles": None, "is_superuser": False, "admin_user_id": None},
+            ("AsyncSession", "str", "str", "str", "list[str] | None", "bool", "uuid.UUID | None"),
+            "User",
+        ),
+        FacadeSignatureCase(
+            AdminService.create_client,
+            ("db", "client_name", "client_type", "redirect_uris"),
+            {
+                "admin_user_id": None,
+                "allowed_scopes": None,
+                "step_up_enabled": False,
+                "step_up_assurance_levels": None,
+                "step_up_actions": None,
+                "step_up_max_ttl_seconds": 300,
+            },
+            (
+                "AsyncSession",
+                "str",
+                "str",
+                "list[str]",
+                "uuid.UUID | None",
+                "list[str] | None",
+                "bool",
+                "list[str] | None",
+                "list[str] | None",
+                "int",
+            ),
+            "tuple[OIDCClient, str | None]",
+        ),
+        FacadeSignatureCase(
+            AdminService.update_user,
+            ("db", "user_id", "current_admin"),
+            {
+                "email": None,
+                "is_active": None,
+                "is_superuser": None,
+                "roles": None,
+                "new_password": None,
+            },
+            (
+                "AsyncSession",
+                "uuid.UUID",
+                "User",
+                "str | None",
+                "bool | None",
+                "bool | None",
+                "list[str] | None",
+                "str | None",
+            ),
+            "User",
+        ),
+        FacadeSignatureCase(
+            AdminService.update_client_redirect_uris,
+            ("db", "client_id", "redirect_uris"),
+            {"confirm_removed_redirect_uris": None, "admin_user_id": None},
+            ("AsyncSession", "str", "list[str]", "list[str] | None", "uuid.UUID | None"),
+            "OIDCClient",
+            keyword_only=("confirm_removed_redirect_uris", "admin_user_id"),
+        ),
+        FacadeSignatureCase(
+            AdminService.update_client_step_up,
+            ("db", "client_id", "enabled", "assurance_levels", "actions", "max_ttl_seconds"),
+            {"admin_user_id": None},
+            ("AsyncSession", "str", "bool", "list[str]", "list[str]", "int", "uuid.UUID | None"),
+            "OIDCClient",
+            keyword_only=(
+                "enabled",
+                "assurance_levels",
+                "actions",
+                "max_ttl_seconds",
+                "admin_user_id",
+            ),
+        ),
+    ],
+)
+def test_admin_facade_signatures_preserve_public_contract(case):
+    import inspect
+
+    signature = inspect.signature(case.method)
+    assert tuple(signature.parameters) == (*case.required, *case.optional)
+    assert tuple(param.annotation for param in signature.parameters.values()) == case.annotations
+    assert (
+        tuple(
+            name
+            for name, param in signature.parameters.items()
+            if param.kind == inspect.Parameter.KEYWORD_ONLY
+        )
+        == case.keyword_only
+    )
+    assert all(
+        param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        for param in signature.parameters.values()
+    )
+    assert all(
+        signature.parameters[name].default is inspect.Parameter.empty for name in case.required
+    )
+    assert {name: signature.parameters[name].default for name in case.optional} == case.optional
+    assert signature.return_annotation == case.result
+    assert inspect.iscoroutinefunction(case.method)
+
+
+@pytest.mark.asyncio
+async def test_user_registration_facade_freezes_inputs_and_hides_password(monkeypatch):
+    from dataclasses import FrozenInstanceError
+
+    from app.services.admin_user_service import AdminUserService
+
+    create = AsyncMock(return_value=MagicMock(spec=User))
+    monkeypatch.setattr(AdminUserService, "create", create)
+    db, admin_id = AsyncMock(spec=AsyncSession), uuid.uuid4()
+    roles = ["support"]
+    password = uuid.uuid4().hex + "!Aa1"
+    result = await AdminService.create_user(
+        db, "new_user", "user@example.test", password, roles, True, admin_id
+    )
+    assert result is create.return_value
+    registration = create.await_args.args[1]
+    assert create.await_args.args[0] is db
+    assert (registration.username, registration.email, registration.admin_user_id) == (
+        "new_user",
+        "user@example.test",
+        admin_id,
+    )
+    assert registration.password == password and password not in repr(registration)
+    assert registration.is_superuser and registration.roles == ("support",)
+    roles.append("admin")
+    assert registration.roles == ("support",)
+    with pytest.raises(FrozenInstanceError):
+        registration.is_superuser = False
+
+
+@pytest.mark.asyncio
+async def test_client_registration_facade_preserves_positional_arguments(monkeypatch):
+    from app.services.admin_client_service import AdminClientService, ClientStepUpRequest
+
+    create = AsyncMock(return_value=(MagicMock(spec=OIDCClient), uuid.uuid4().hex))
+    monkeypatch.setattr(AdminClientService, "create", create)
+    db, admin_id = AsyncMock(spec=AsyncSession), uuid.uuid4()
+    redirects, scopes = ["https://rp.example.test/callback"], ["openid"]
+    levels, actions = ["reauth_mfa"], ["settings_change"]
+    result = await AdminService.create_client(
+        db, "Client name", "confidential", redirects, admin_id, scopes, True, levels, actions, 90
+    )
+    assert result is create.return_value
+    registration = create.await_args.args[1]
+    assert create.await_args.args[0] is db
+    assert (registration.client_name, registration.client_type, registration.admin_user_id) == (
+        "Client name",
+        "confidential",
+        admin_id,
+    )
+    assert registration.step_up == ClientStepUpRequest(
+        True, ("reauth_mfa",), ("settings_change",), 90
+    )
+    for values in (redirects, scopes, levels, actions):
+        values.clear()
+    assert registration.redirect_uris == ("https://rp.example.test/callback",)
+    assert registration.allowed_scopes == ("openid",)
+    assert registration.step_up.assurance_levels == ("reauth_mfa",)
+    assert registration.step_up.actions == ("settings_change",)
+
+
+@pytest.mark.asyncio
+async def test_user_update_facade_retains_none_and_empty_roles_distinction(monkeypatch):
+    from app.services.admin_user_service import AdminUserService
+
+    change = AsyncMock(return_value=MagicMock(spec=User))
+    monkeypatch.setattr(AdminUserService, "update", change)
+    db, admin, user_id = AsyncMock(spec=AsyncSession), MagicMock(spec=User), uuid.uuid4()
+    await AdminService.update_user(db, user_id, admin)
+    assert change.await_args.args[2].access.roles is None
+
+    roles = []
+    password = uuid.uuid4().hex + "!Aa1"
+    result = await AdminService.update_user(
+        db, user_id, admin, "new@example.test", False, False, roles, password
+    )
+    assert result is change.return_value
+    observed_db, observed_admin, update = change.await_args.args
+    assert observed_db is db and observed_admin is admin
+    assert update.user_id == user_id and update.email == "new@example.test"
+    assert update.access.roles == ()
+    assert update.access.is_active is False and update.access.is_superuser is False
+    assert update.new_password == password and password not in repr(update)
+    roles.append("admin")
+    assert update.access.roles == ()
+
+
+@pytest.mark.asyncio
+async def test_client_redirect_update_facade_freezes_both_exact_uri_lists(monkeypatch):
+    from app.services.admin_client_service import AdminClientService
+
+    change = AsyncMock(return_value=MagicMock(spec=OIDCClient))
+    monkeypatch.setattr(AdminClientService, "update_redirects", change)
+    db, actor = AsyncMock(spec=AsyncSession), uuid.uuid4()
+    target = ["https://rp.example.test/new"]
+    removed = ["https://rp.example.test/old"]
+    result = await AdminService.update_client_redirect_uris(
+        db, "client_id", target, confirm_removed_redirect_uris=removed, admin_user_id=actor
+    )
+    assert result is change.return_value
+    observed_db, update = change.await_args.args
+    assert observed_db is db
+    target.clear()
+    removed.clear()
+    assert update.client_id == "client_id" and update.admin_user_id == actor
+    assert update.redirect_uris == ("https://rp.example.test/new",)
+    assert update.confirmed_removals == ("https://rp.example.test/old",)
+
+
+@pytest.mark.asyncio
+async def test_step_up_update_facade_retains_exact_policy_snapshot(monkeypatch):
+    from app.services.admin_client_service import AdminClientService, ClientStepUpRequest
+
+    change = AsyncMock(return_value=MagicMock(spec=OIDCClient))
+    monkeypatch.setattr(AdminClientService, "update_step_up", change)
+    db, actor = AsyncMock(spec=AsyncSession), uuid.uuid4()
+    levels, actions = ["reauth_mfa"], ["settings_change"]
+    result = await AdminService.update_client_step_up(
+        db,
+        "client_id",
+        enabled=True,
+        assurance_levels=levels,
+        actions=actions,
+        max_ttl_seconds=90,
+        admin_user_id=actor,
+    )
+    assert result is change.return_value
+    observed_db, update = change.await_args.args
+    assert observed_db is db
+    levels.clear()
+    actions.clear()
+    assert update.client_id == "client_id" and update.admin_user_id == actor
+    assert update.policy == ClientStepUpRequest(True, ("reauth_mfa",), ("settings_change",), 90)

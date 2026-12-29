@@ -4,15 +4,20 @@ import urllib.parse
 from datetime import datetime, timezone
 from typing import TypeGuard
 
-from authlib.oauth2.rfc6749.util import scope_to_list
 from fastapi import APIRouter, Depends, Form, Header, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_cookie_name, get_current_session, limit_security_endpoint
+from app.api.deps import get_current_session, limit_security_endpoint
 from app.config import Settings, get_settings
 from app.core.client_auth import extract_client_credentials
+from app.core.cookies import (
+    AuthCookiePolicy,
+    clear_auth_cookie,
+    get_oidc_interaction_cookie_name,
+    set_oidc_interaction_cookie,
+)
 from app.core.exceptions import AuthenticationException, OAuthErrorException
 from app.core.rate_limit import get_client_ip
 from app.core.security import create_jwt, decode_jwt, hash_token, valid_pkce_challenge
@@ -20,6 +25,7 @@ from app.database import get_db
 from app.models.session import Session
 from app.models.user import User
 from app.schemas.oidc import ClientContextResponse, TokenResponse, UserInfoResponse
+from app.services.oidc_scope import canonical_scope
 from app.services.oidc_service import OIDCService
 
 
@@ -75,6 +81,8 @@ async def authorize(
     redirect_uri: str = Query(..., max_length=512),
     response_type: str = Query(..., max_length=32),
     scope: str = Query("openid profile email", max_length=255),
+    response_mode: str | None = Query(None, max_length=128),
+    acr_values: str | None = Query(None, max_length=255),
     state: str | None = Query(None, max_length=128),
     code_challenge: str = Query(..., max_length=128),
     code_challenge_method: str = Query("S256", max_length=10),
@@ -94,6 +102,12 @@ async def authorize(
             redirect_uri, {"error": error, **({"state": state} if state else {})}
         )
 
+    if response_mode not in (None, "query"):
+        return error_redirect("unsupported_response_mode")
+    if acr_values is not None:
+        # Ordinary OIDC grants report the session's achieved ACR. They do not
+        # negotiate ACR or accept the separate transaction step-up policies.
+        return error_redirect("invalid_request")
     if response_type != "code":
         return error_redirect("unsupported_response_type")
     if (
@@ -102,8 +116,11 @@ async def authorize(
         or not valid_pkce_challenge(code_challenge)
     ):
         return error_redirect("invalid_request")
-    requested = set(scope_to_list(scope))
-    if "openid" not in requested or not requested <= set(client.allowed_scopes.split()):
+    try:
+        scope = canonical_scope(scope, client.allowed_scopes)
+    except OAuthErrorException:
+        return error_redirect("invalid_scope")
+    if "openid" not in scope.split(" "):
         return error_redirect("invalid_scope")
 
     user = None
@@ -120,14 +137,17 @@ async def authorize(
     except AuthenticationException:
         await db.rollback()
 
+    if user is not None and session is not None and session.purpose == "admin_mfa_enrollment":
+        # A new password-only login cannot complete enrollment. Do not send an
+        # interactive RP through a forced-login loop, including for max_age=0.
+        if prompt == "none":
+            return error_redirect("interaction_required")
+        return RedirectResponse(f"{settings.FRONTEND_URL}/admin", 302)
+
     # A signed short-lived interaction cookie binds a forced login to this exact
     # request. A new session must have been authenticated after its creation;
     # refreshing/last_activity does not satisfy prompt=login or max_age=0.
-    flow_cookie = (
-        "__Host-oidc_interaction"
-        if settings.ENVIRONMENT == "production" or request.url.scheme == "https"
-        else "oidc_interaction"
-    )
+    flow_cookie = get_oidc_interaction_cookie_name(settings, request)
     digest = hash_token(request.url.query)
     completed_interaction = False
     marker = request.cookies.get(flow_cookie)
@@ -170,14 +190,11 @@ async def authorize(
             },
             300,
         )
-        result.set_cookie(
-            flow_cookie,
+        set_oidc_interaction_cookie(
+            result,
+            AuthCookiePolicy(request, settings),
             interaction,
             max_age=300,
-            httponly=True,
-            secure=settings.ENVIRONMENT == "production" or request.url.scheme == "https",
-            samesite="lax",
-            path="/",
         )
         return result
 
@@ -197,6 +214,9 @@ async def authorize(
             if prompt == "none"
             else RedirectResponse(f"{settings.FRONTEND_URL}/account-deletion", 302)
         )
+    if session.purpose != "full":
+        # Only a full session may leave the SSO boundary with an OIDC grant.
+        return error_redirect("interaction_required")
     if not await has_current_acceptance(db, user.id):
         if prompt == "none":
             return error_redirect("interaction_required")
@@ -221,7 +241,7 @@ async def authorize(
     result = redirect_parameters(
         redirect_uri, {"code": code, **({"state": state} if state else {})}
     )
-    result.delete_cookie(flow_cookie, path="/")
+    clear_auth_cookie(result, request, settings, flow_cookie)
     return result
 
 
@@ -458,5 +478,5 @@ async def logout(
         await db.commit()
     target = redirect_uri or settings.FRONTEND_URL
     result = redirect_parameters(target, {"state": state} if state and redirect_uri else {})
-    result.delete_cookie(get_cookie_name(settings, request), path="/")
+    clear_auth_cookie(result, request, settings)
     return result

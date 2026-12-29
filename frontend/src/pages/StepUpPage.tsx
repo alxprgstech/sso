@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -148,6 +149,12 @@ export function StepUpPage() {
   const location = useLocation();
   const match = TOKEN_PATTERN.exec(location.pathname);
   const token = match?.[1] ?? "";
+  // Factor inputs, operation details and timers belong to exactly one transaction.
+  return <StepUpTransaction key={token} token={token} returnPath={location.pathname} />;
+}
+
+function StepUpTransaction({ token, returnPath }: { token: string; returnPath: string }) {
+  const operation = useRef<AbortController | null>(null);
   const [details, setDetails] = useState<StepUpDetails | null>(null);
   const [screen, setScreen] = useState<Screen>("loading");
   const [selectedPlan, setSelectedPlan] = useState("");
@@ -177,11 +184,17 @@ export function StepUpPage() {
   }, [token]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    operation.current = controller;
     void load();
+    return () => {
+      controller.abort();
+      operation.current = null;
+    };
   }, [load]);
 
   useEffect(() => {
-    if (screen !== "success" || !redirectTo) return;
+    if ((screen !== "success" && screen !== "cancelled") || !redirectTo) return;
     const timer = window.setTimeout(() => {
       window.location.assign(redirectTo);
     }, 1100);
@@ -197,6 +210,18 @@ export function StepUpPage() {
   const remaining = plan
     ? plan.methods.filter((method) => !verified.includes(method))
     : [];
+  const passwordPending = Boolean(
+    plan?.methods.includes("password") && !verified.includes("password"),
+  );
+  const activeMethod: StepUpMethod | null = passwordPending
+    ? "password"
+    : (remaining[0] ?? null);
+  const upcomingMethods = activeMethod
+    ? remaining.filter((method) => method !== activeMethod)
+    : [];
+  const completedInPlan = plan
+    ? plan.methods.filter((method) => verified.includes(method)).length
+    : 0;
 
   function applyResult(result: StepUpVerifyResult) {
     if (result.completed && result.redirect_to) {
@@ -274,10 +299,15 @@ export function StepUpPage() {
       if (!navigator.credentials) {
         throw new Error("Браузер не поддерживает Passkey");
       }
+      const controller = operation.current;
+      if (!controller || controller.signal.aborted) return;
       const options = await api.getStepUpPasskeyOptions(token, plan.id);
-      const assertion = await navigator.credentials.get(
-        prepareRequestOptions(options),
-      );
+      if (controller.signal.aborted) return;
+      const assertion = await navigator.credentials.get({
+        ...prepareRequestOptions(options),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       if (!assertion) {
         throw new Error("Аутентификатор не подтвердил запрос");
       }
@@ -303,7 +333,8 @@ export function StepUpPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.denyStepUpRequest(token);
+      const result = await api.denyStepUpRequest(token);
+      setRedirectTo(result.redirect_to ?? null);
       setScreen("cancelled");
     } catch (caught: unknown) {
       setError(mapError(caught));
@@ -316,8 +347,9 @@ export function StepUpPage() {
     try {
       await api.logout();
     } finally {
-      const returnTo = encodeURIComponent(location.pathname);
-      window.location.assign(`/login?return_to=${returnTo}`);
+      if (operation.current && !operation.current.signal.aborted) {
+        window.location.assign(`/login?return_to=${encodeURIComponent(returnPath)}`);
+      }
     }
   }
 
@@ -361,16 +393,33 @@ export function StepUpPage() {
     return (
       <AuthSurface
         title="Действие отменено"
-        description="Разрешение не выдано. Приложение не получит подтверждение."
+        description={
+          redirectTo
+            ? "Разрешение не выдано. Возвращаем вас в приложение — запись не изменена."
+            : "Разрешение не выдано. Приложение не получит подтверждение."
+        }
         step="step-up-cancelled"
       >
         <div className="step-up-outcome step-up-outcome-cancelled" role="status">
           <XCircle size={28} aria-hidden="true" />
-          <p>Вы можете закрыть эту страницу и вернуться в приложение.</p>
+          <p>
+            {redirectTo
+              ? "Подтверждение отменено. Если переход не начался, используйте кнопку ниже."
+              : "Вы можете закрыть эту страницу и вернуться в приложение."}
+          </p>
         </div>
-        <Button className="w-full" onClick={() => window.location.assign("/")}>
-          Перейти в SSO
-        </Button>
+        {redirectTo ? (
+          <Button
+            className="w-full"
+            onClick={() => window.location.assign(redirectTo)}
+          >
+            Вернуться в приложение
+          </Button>
+        ) : (
+          <Button className="w-full" onClick={() => window.location.assign("/")}>
+            Перейти в SSO
+          </Button>
+        )}
       </AuthSurface>
     );
   }
@@ -476,7 +525,17 @@ export function StepUpPage() {
             <strong>{methodsLabel(plan.methods)}</strong>.
           </p>
 
-          {remaining.includes("password") && (
+          {activeMethod && (
+            <p className="text-sm text-secondary" role="status">
+              Шаг {completedInPlan + 1} из {plan.methods.length}:{" "}
+              {METHOD_LABELS[activeMethod]}
+              {upcomingMethods.length > 0
+                ? ` · далее: ${methodsLabel(upcomingMethods)}`
+                : ""}
+            </p>
+          )}
+
+          {activeMethod === "password" && (
             <form onSubmit={submitPassword} className="space-y-3">
               <Field id="step-up-password" label="Текущий пароль">
                 <PasswordInput
@@ -495,7 +554,7 @@ export function StepUpPage() {
             </form>
           )}
 
-          {remaining.includes("totp") && (
+          {activeMethod === "totp" && (
             <form onSubmit={submitCode} className="space-y-3">
               <Field id="step-up-code" label="Код из приложения-аутентификатора">
                 <OTPInput
@@ -512,7 +571,7 @@ export function StepUpPage() {
             </form>
           )}
 
-          {remaining.includes("passkey") && (
+          {activeMethod === "passkey" && (
             <Button
               variant="primary"
               className="w-full"
@@ -524,7 +583,7 @@ export function StepUpPage() {
             </Button>
           )}
 
-          {remaining.length === 0 && (
+          {activeMethod === null && (
             <p className="text-sm text-secondary" role="status">
               Все необходимые факторы подтверждены. Завершаем операцию…
             </p>

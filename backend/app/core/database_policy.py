@@ -3,7 +3,7 @@
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-SCHEMA_REVISION = "0016_session_assurance"
+SCHEMA_REVISION = "0017_canonical_email_uniqueness"
 
 
 async def require_runtime_database_role(db: AsyncSession) -> None:

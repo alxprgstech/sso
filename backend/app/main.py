@@ -17,11 +17,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as DatabasePoolTimeout
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.background import BackgroundTask
 
+from app.api.public_documents import router as public_documents_router
 from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
 from app.api.mfa import router as mfa_router
@@ -50,7 +52,6 @@ from app.telemetry import (
     TelemetryFastAPI,
     initialize_sentry,
     register_routes,
-    sentry_active,
     shutdown_sentry,
 )
 
@@ -105,6 +106,7 @@ app = TelemetryFastAPI(
     lifespan=lifespan,
 )
 app.include_router(privacy_router)
+app.include_router(public_documents_router)
 
 app.include_router(reauthentication_router)
 app.include_router(step_up_router)
@@ -216,6 +218,61 @@ async def safe_integrity_conflict(request: Request, exc: IntegrityError):
         status_code=409,
         content={"error": "conflict", "detail": "Изменение конфликтует с существующими данными"},
     )
+
+
+def _is_transient_database_failure(exc: DBAPIError) -> bool:
+    """Connection-class failures only; ProgrammingError/DataError stay real 500s."""
+    if isinstance(exc, (OperationalError, InterfaceError)):
+        return True
+    return bool(getattr(exc, "connection_invalidated", False))
+
+
+async def _safe_database_unavailable_response(request: Request) -> JSONResponse:
+    # Never log or return exception text, SQL, parameters, DSN or database role.
+    diagnostic("database_request", "database_unavailable", failed=True)
+    headers = {"Retry-After": "2"}
+    if request.url.path.startswith("/oauth/"):
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "error": "temporarily_unavailable",
+                "error_description": "Сервис временно недоступен. Повторите попытку позже.",
+            },
+            headers=headers,
+        )
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={
+            "error": "service_unavailable",
+            "detail": "Сервис временно недоступен. Повторите попытку позже.",
+        },
+        headers=headers,
+    )
+
+
+@app.exception_handler(DatabasePoolTimeout)
+async def safe_database_pool_timeout(request: Request, exc: DatabasePoolTimeout):
+    # Pool checkout can fail even when the database itself accepts connections.
+    # Do not classify arbitrary asyncio, transport, or application timeouts as DB failures.
+    return await _safe_database_unavailable_response(request)
+
+
+@app.exception_handler(OperationalError)
+async def safe_operational_error(request: Request, exc: OperationalError):
+    return await _safe_database_unavailable_response(request)
+
+
+@app.exception_handler(InterfaceError)
+async def safe_interface_error(request: Request, exc: InterfaceError):
+    return await _safe_database_unavailable_response(request)
+
+
+@app.exception_handler(DBAPIError)
+async def safe_dbapi_error(request: Request, exc: DBAPIError):
+    if _is_transient_database_failure(exc):
+        return await _safe_database_unavailable_response(request)
+    # Never mask programming/data bugs as temporary outages.
+    raise exc
 
 
 @app.exception_handler(FeatureDisabledException)
@@ -413,7 +470,7 @@ async def oidc_configuration() -> dict[str, Any]:
             "email_verified",
             "roles",
         ],
-        "acr_values_supported": [
+        "external_step_up_acr_values_supported": [
             "reauth_basic",
             "reauth_mfa",
             "reauth_strict",
@@ -436,7 +493,5 @@ app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(mfa_router)
 app.include_router(oidc_router)
-if sentry_active():
-    # The route table is only used by Sentry event/transaction sanitization; building
-    # the OpenAPI schema at startup is wasted work when telemetry is disabled.
-    register_routes(app)
+# Access logs use the same allowlisted route templates regardless of Sentry.
+register_routes(app)

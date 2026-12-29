@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -46,6 +47,15 @@ REQUIRED_COMMANDS = (
     "deploy",
     "verify-backup",
     "self-update",
+    "backup-status",
+    "check",
+    "doctor",
+    "logs",
+    "migration-recovery",
+    "resources",
+    "restart",
+    "update",
+    "version",
 )
 
 spec = importlib.util.spec_from_file_location("sso_ec2_operator", ENTRY)
@@ -91,7 +101,7 @@ def test_pin_is_a_full_committed_delivery_identity():
     assert re.fullmatch(r"[a-f0-9]{40}", PIN["ctl_source_commit"])
     assert re.fullmatch(r"[a-f0-9]{64}", PIN["sha256"])
     assert re.fullmatch(r"[a-f0-9]{64}", PIN["content_sha256"])
-    assert PIN["ctl_version"] == "1.0.0"
+    assert PIN["ctl_version"] == "1.4.2"
 
 
 def test_vendored_artifact_matches_the_pinned_digest():
@@ -118,7 +128,10 @@ def test_entry_point_is_thin_and_carries_no_operator_logic():
     assert len(text) < 6000
     for forbidden in ("def deploy(", "def self_update(", "def notify(", "def locked("):
         assert forbidden not in text
-    assert "from ctl import" in SOURCE.decode("utf-8"), "the operator must be the shared delivery"
+    # CTL 1.4 embeds its shared modules in a compressed source bundle.
+    assert ctl._CTL_ADAPTER == "ctl.adapters.sso"
+    assert {"ctl.update", "ctl.delivery", "ctl.adapters.sso"} <= set(ctl._CTL_SOURCES)
+    assert "from ctl import" in ctl._CTL_SOURCES["ctl.adapters.sso"]
 
 
 def test_entry_point_fails_closed_on_a_digest_mismatch(tmp_path):
@@ -185,7 +198,7 @@ def test_parser_registers_each_command_once():
     sub = subparsers()
     assert set(REQUIRED_COMMANDS) == set(sub.choices)
     assert len(list(sub.choices)) == len(set(sub.choices))
-    assert ctl.REQUIRED_COMMANDS == REQUIRED_COMMANDS
+    assert set(ctl.REQUIRED_COMMANDS) == set(REQUIRED_COMMANDS)
     assert ctl.REQUIRED_COMMANDS.count("recover-admin") == 1
 
 
@@ -200,7 +213,7 @@ def test_recover_admin_arguments_and_choices_are_preserved():
 def test_self_update_parser_has_no_arbitrary_source_or_destination_arguments():
     update = subparsers().choices["self-update"]
     options = {action.dest: action for action in update._actions}
-    assert set(options) == {"help", "sha"}
+    assert set(options) == {"help", "sha", "allow_downgrade"}
     assert options["sha"].required is False
     assert options["sha"].type is ctl.commit_sha
     assert all(action.option_strings for action in update._actions)
@@ -232,7 +245,8 @@ def test_fixed_trusted_source_is_the_shared_delivery():
     assert ctl.GITHUB_OPERATOR == "dist/ssoctl"
     assert ctl.GITHUB_MANIFEST == "dist/ctl-manifest.json"
     assert (ctl.ROOT_UID, ctl.ROOT_GID) == (0, 0)
-    assert ctl.GITHUB_TOKEN.as_posix().startswith("/etc/alxprgs-sso/")
+    assert ctl.GITHUB_TOKEN.as_posix() == "/etc/alxprgs/sso-github-read.token"
+    assert ctl.LEGACY_TOKEN.as_posix() == "/etc/alxprgs-sso/github-read.token"
     assert ctl.MAX_OPERATOR_BYTES >= len(SOURCE)
 
 
@@ -270,10 +284,18 @@ def test_status_reports_operator_identity_before_the_first_deployment(
     monkeypatch.setattr(ctl, "locked", lambda: __import__("contextlib").nullcontext())
     monkeypatch.setattr(sys, "argv", ["ssoctl", "status"])
     previous_umask = os.umask(0o022)
+    previous_environment = dict(os.environ)
     try:
-        assert ctl.main() == 0
+        # Keep the actual privileged sanitizer active without changing later
+        # tests' PATH, database credentials, or other runner environment.
+        with patch.dict(os.environ, {"CTL_TEST_INHERITED_SENTINEL": "synthetic"}):
+            assert ctl.main() == 0
+            assert "CTL_TEST_INHERITED_SENTINEL" not in os.environ
+            assert set(os.environ) == {"PATH", "HOME", "LANG"}
     finally:
         os.umask(previous_umask)
+    if dict(os.environ) != previous_environment:
+        pytest.fail("Operator test leaked environment changes to the test runner", pytrace=False)
     output = capsys.readouterr().out
     assert output.splitlines()[0] == "Not deployed"
     assert "operator_tool=ssoctl" in output

@@ -60,8 +60,7 @@ chmod 0440 /etc/sudoers.d/alxprgs-sso
 visudo -cf /etc/sudoers.d/alxprgs-sso
 ssoctl configure
 install -d -m 0755 /var/www/letsencrypt /var/www/alxprgs-sso
-printf '<!doctype html><meta charset="utf-8"><title>SSO</title><h1>Техническое обслуживание</h1>' > /var/www/alxprgs-sso/maintenance.html
-chmod 0644 /var/www/alxprgs-sso/maintenance.html
+install -m 0644 "$here/maintenance.html" /var/www/alxprgs-sso/maintenance.html
 # This script owns only its site; refuse an unrelated default listener.
 if [[ -L /etc/nginx/sites-enabled/default && $(readlink -f /etc/nginx/sites-enabled/default) == /etc/nginx/sites-available/default ]]; then
   unlink /etc/nginx/sites-enabled/default
@@ -74,6 +73,16 @@ server {
     access_log off;
     error_log /var/log/nginx/sso-error.log crit;
     location ^~ /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    error_page 503 /maintenance.html;
+    location = /maintenance.html {
+        internal;
+        root /var/www/alxprgs-sso;
+        charset utf-8;
+        add_header Cache-Control no-store always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+        add_header Content-Security-Policy "default-src 'none'; style-src 'sha256-FROTsL9TSWupCm/AEtfz+v1LFhU/l2yKS3hEqT0GySM='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+    }
     location / { return 503; }
 }
 EOF

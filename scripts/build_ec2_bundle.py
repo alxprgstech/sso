@@ -13,6 +13,11 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+if __name__ == "__main__" and not __package__:
+    from migration_evidence import evidence as migration_source_evidence
+else:
+    from scripts.migration_evidence import evidence as migration_source_evidence
+
 ROOT = Path(__file__).resolve().parents[1]
 POSTGRES = (
     "postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea"
@@ -118,6 +123,8 @@ def main() -> None:
             )
         finally:
             subprocess.run(["docker", "rm", container], check=True)
+        # Versioned with nginx.conf: normal install/update/rollback switch both atomically.
+        shutil.copyfile(ROOT / "deploy/ec2/maintenance.html", stage / "public/maintenance.html")
         if list((stage / "public").rglob("*.map")):
             raise ValueError("Source maps must not enter deployment")
         identity = json.loads((stage / "public/build-info.json").read_text())
@@ -155,6 +162,9 @@ def main() -> None:
             "image_bytes": (stage / "images.tar").stat().st_size,
             "files": {},
         }
+        manifest["migration_evidence"] = migration_source_evidence(
+            ROOT, "sso", args.sha, revision[1], images[backend_tag], manifest["migrations"]
+        )
         for path in stage.rglob("*"):
             if path.is_file():
                 with path.open("rb") as source:

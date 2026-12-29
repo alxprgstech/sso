@@ -8,6 +8,11 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.limits import (
+    EMAIL_MAX_LENGTH,
+    PASSKEY_CREDENTIAL_ID_MAX_LENGTH,
+    PASSKEY_NAME_MAX_LENGTH,
+)
 from app.database import Base
 
 if TYPE_CHECKING:
@@ -49,11 +54,15 @@ class WebAuthnCredential(Base):
         index=True,
         nullable=False,
     )
-    credential_id: Mapped[str] = mapped_column(String(512), unique=True, index=True, nullable=False)
+    credential_id: Mapped[str] = mapped_column(
+        String(PASSKEY_CREDENTIAL_ID_MAX_LENGTH), unique=True, index=True, nullable=False
+    )
     public_key: Mapped[str] = mapped_column(Text, nullable=False)
     sign_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     transports: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    name: Mapped[str] = mapped_column(String(128), default="Passkey", nullable=False)
+    name: Mapped[str] = mapped_column(
+        String(PASSKEY_NAME_MAX_LENGTH), default="Passkey", nullable=False
+    )
 
     user: Mapped[User] = relationship("User", back_populates="webauthn_credentials")
 
@@ -112,7 +121,7 @@ class EmailVerificationToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str] = mapped_column(String(EMAIL_MAX_LENGTH), nullable=False)
     is_used: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), index=True, nullable=False

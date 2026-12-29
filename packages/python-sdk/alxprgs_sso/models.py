@@ -22,6 +22,10 @@ class UserClaims(BaseModel):
     email_verified: bool = False
     roles: list[str] = Field(default_factory=list)
     scope: str = ""
+    amr: list[str] = Field(default_factory=list)
+    acr: str | None = None
+    auth_time: int | None = None
+    security_revision: int | None = None
 
     @property
     def scopes(self) -> frozenset[str]:
@@ -35,11 +39,11 @@ class TokenResponse(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    access_token: str
+    access_token: str = Field(repr=False)
     token_type: str = "Bearer"
     expires_in: int
-    id_token: str | None = None
-    refresh_token: str | None = None
+    id_token: str | None = Field(default=None, repr=False)
+    refresh_token: str | None = Field(default=None, repr=False)
     scope: str | None = None
 
 
@@ -50,12 +54,12 @@ class WebSessionInfo(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    user: UserClaims
-    access_token: str
-    id_token: str | None = None
-    refresh_token: str | None = None
+    user: UserClaims = Field(repr=False)
+    access_token: str = Field(repr=False)
+    id_token: str | None = Field(default=None, repr=False)
+    refresh_token: str | None = Field(default=None, repr=False)
     expires_in: int
-    id_token_claims: dict[str, object] | None = None
+    id_token_claims: dict[str, object] | None = Field(default=None, repr=False)
 
 
 class StepUpPlan(BaseModel):
@@ -76,7 +80,7 @@ class StepUpRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     request_token: str = Field(repr=False)
-    authorization_url: str
+    authorization_url: str = Field(repr=False)
     client_name: str
     action: str
     description: str
@@ -106,7 +110,7 @@ class StepUpProofClaims(BaseModel):
     payload_hash: str
     acr: StepUpAssurance
     amr: list[str]
-    nonce: str
+    nonce: str = Field(repr=False)
     security_revision: int
     jti: str
 
@@ -115,4 +119,4 @@ class StepUpProof(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     proof: str = Field(repr=False)
-    claims: StepUpProofClaims
+    claims: StepUpProofClaims = Field(repr=False)

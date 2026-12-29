@@ -1,0 +1,184 @@
+{
+  "version": "1",
+  "cases": [
+    {
+      "name": "http.refresh_refused",
+      "op": "refresh",
+      "method": "POST",
+      "path": "/oauth/token",
+      "status": 400,
+      "body": {
+        "error": "invalid_grant"
+      },
+      "expected": "protocol"
+    },
+    {
+      "name": "http.refresh_not_json",
+      "op": "refresh",
+      "method": "POST",
+      "path": "/oauth/token",
+      "status": 200,
+      "raw": "not-json",
+      "expected": "protocol"
+    },
+    {
+      "name": "http.discovery_invalid",
+      "op": "authorize",
+      "method": "GET",
+      "path": "/.well-known/openid-configuration",
+      "status": 200,
+      "body": {
+        "issuer": "https://other.example.test"
+      },
+      "expected": "discovery"
+    },
+    {
+      "name": "http.step_policy",
+      "op": "step_create",
+      "method": "POST",
+      "path": "/api/v1/step-up/requests",
+      "status": 403,
+      "body": {
+        "error": "step_up_policy_denied"
+      },
+      "expected": "step_up_policy"
+    },
+    {
+      "name": "http.step_authentication",
+      "op": "step_create",
+      "method": "POST",
+      "path": "/api/v1/step-up/requests",
+      "status": 401,
+      "body": {
+        "error": "invalid_client"
+      },
+      "expected": "step_up_authentication"
+    },
+    {
+      "name": "http.step_expired",
+      "op": "step_create",
+      "method": "POST",
+      "path": "/api/v1/step-up/requests",
+      "status": 410,
+      "body": {
+        "error": "step_up_expired"
+      },
+      "expected": "step_up_expired"
+    },
+    {
+      "name": "http.step_unavailable",
+      "op": "step_create",
+      "method": "POST",
+      "path": "/api/v1/step-up/requests",
+      "status": 404,
+      "body": {
+        "error": "feature_disabled"
+      },
+      "expected": "step_up_unavailable"
+    },
+    {
+      "name": "http.step_replayed",
+      "op": "step_create",
+      "method": "POST",
+      "path": "/api/v1/step-up/requests",
+      "status": 409,
+      "body": {
+        "error": "proof_replayed"
+      },
+      "expected": "step_up_replay"
+    },
+    {
+      "name": "http.refresh_5xx",
+      "op": "refresh",
+      "method": "POST",
+      "path": "/oauth/token",
+      "status": 503,
+      "body": {
+        "error": "temporarily_unavailable"
+      },
+      "expected": "network"
+    },
+    {
+      "name": "http.step_malformed_json",
+      "op": "step_create",
+      "method": "POST",
+      "path": "/api/v1/step-up/requests",
+      "status": 200,
+      "raw": "not-json",
+      "expected": "protocol"
+    },
+    {
+      "name": "http.step_5xx",
+      "op": "step_create",
+      "method": "POST",
+      "path": "/api/v1/step-up/requests",
+      "status": 503,
+      "body": {
+        "error": "temporarily_unavailable"
+      },
+      "expected": "network"
+    },
+    {
+      "name": "http.refresh_rate_limited",
+      "op": "refresh",
+      "method": "POST",
+      "path": "/oauth/token",
+      "status": 429,
+      "body": {
+        "error": "temporarily_unavailable"
+      },
+      "expected": "network"
+    },
+    {
+      "name": "http.discovery_missing_userinfo",
+      "op": "authorize",
+      "method": "GET",
+      "path": "/.well-known/openid-configuration",
+      "status": 200,
+      "body": {
+        "issuer": "https://issuer.example.test",
+        "authorization_endpoint": "https://issuer.example.test/oauth/authorize",
+        "jwks_uri": "https://issuer.example.test/.well-known/jwks.json",
+        "token_endpoint": "https://issuer.example.test/oauth/token",
+        "revocation_endpoint": "https://issuer.example.test/oauth/revoke",
+        "end_session_endpoint": "https://issuer.example.test/oauth/logout"
+      },
+      "expected": "discovery"
+    },
+    {
+      "name": "http.discovery_incorrect_userinfo",
+      "op": "authorize",
+      "method": "GET",
+      "path": "/.well-known/openid-configuration",
+      "status": 200,
+      "body": {
+        "issuer": "https://issuer.example.test",
+        "authorization_endpoint": "https://issuer.example.test/oauth/authorize",
+        "jwks_uri": "https://issuer.example.test/.well-known/jwks.json",
+        "token_endpoint": "https://issuer.example.test/oauth/token",
+        "revocation_endpoint": "https://issuer.example.test/oauth/revoke",
+        "end_session_endpoint": "https://issuer.example.test/oauth/logout",
+        "userinfo_endpoint": "https://issuer.example.test/noncanonical"
+      },
+      "expected": "discovery"
+    },
+    {
+      "name": "http.userinfo_401",
+      "op": "userinfo",
+      "method": "GET",
+      "path": "/oauth/userinfo",
+      "status": 401,
+      "body": {},
+      "expected": "invalid_token"
+    },
+    {
+      "name": "http.userinfo_403",
+      "op": "userinfo",
+      "method": "GET",
+      "path": "/oauth/userinfo",
+      "status": 403,
+      "body": {},
+      "expected": "authorization"
+    }
+  ]
+}

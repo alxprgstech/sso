@@ -1,0 +1,19 @@
+{
+  "version": "1",
+  "codes": {
+    "configuration": "Caller supplied missing or unsafe configuration.",
+    "discovery": "Trusted metadata unusable or mismatched issuer.",
+    "jwks_unavailable": "No usable public verifier after a transient fetch failure.",
+    "network": "Timeout, TLS or transport failure; not an invalid credential.",
+    "protocol": "Unexpected HTTP/JSON or OAuth error without finer category.",
+    "invalid_token": "Credential failed verification, type or claim rules.",
+    "token_expired": "Credential exceeded expiry.",
+    "authorization": "Verified identity does not satisfy application policy.",
+    "step_up_unavailable": "Service or feature unavailable.",
+    "step_up_policy": "Action or requested assurance denied.",
+    "step_up_authentication": "Factor or client authentication failed.",
+    "step_up_expired": "Expired transaction.",
+    "step_up_replay": "Transaction already consumed.",
+    "step_up_binding": "Proof mismatched expected transaction context."
+  }
+}

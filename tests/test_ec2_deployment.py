@@ -4,9 +4,11 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import secrets
 import tarfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -198,7 +200,21 @@ def test_compose_does_not_expose_owner_or_migration_password(tmp_path, monkeypat
         json.dumps({"backend_image": IMAGE, "postgres_image": IMAGE})
     )
     monkeypatch.setattr(ctl, "CONFIG", config)
-    ctl.compose(tmp_path, "up")
+    # The privileged operator intentionally clears the process environment.
+    # Run the real sanitizer, but isolate its side effects from the pytest runner.
+    previous_environment = dict(os.environ)
+    with patch.dict(os.environ, {"CTL_TEST_INHERITED_SENTINEL": "synthetic"}):
+        ctl.compose(tmp_path, "up")
+        assert "CTL_TEST_INHERITED_SENTINEL" not in os.environ
+        assert set(os.environ) == {
+            "PATH",
+            "HOME",
+            "LANG",
+            "SSO_BACKEND_IMAGE",
+            "SSO_POSTGRES_IMAGE",
+        }
+    if dict(os.environ) != previous_environment:
+        pytest.fail("Operator test leaked environment changes to the test runner", pytrace=False)
     app_env = (tmp_path / "app.env").read_text()
     assert values["SESSION_SECRET_KEY"] in app_env
     for key in ("POSTGRES_PASSWORD", "SSO_MIGRATOR_PASSWORD", "SSO_RUNTIME_PASSWORD"):
@@ -671,5 +687,6 @@ def test_operation_error_names_failing_command_without_child_output(monkeypatch)
     image = "sha256:" + "c" * 64
     with pytest.raises(ctl.OperationError) as failure:
         ctl.run("docker", "image", "inspect", image)
-    assert f"docker failed (docker image inspect {image})" in str(failure.value)
+    assert str(failure.value) == "docker failed; inspect privately on the server"
+    assert image not in str(failure.value)
     assert "PRIVATE-OUTPUT" not in str(failure.value)

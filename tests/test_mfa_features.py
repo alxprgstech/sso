@@ -231,7 +231,7 @@ async def test_recovery_codes_service(pg_session):
 
 @pytest.mark.postgres
 @pytest.mark.asyncio
-async def test_email_verification_service(pg_session):
+async def test_email_verification_service(pg_session, monkeypatch):
     """Real token persistence/consumption; local testing sink is not delivery evidence."""
     sent_emails_sink.clear()
     user = User(email="user_test@example.test", username="verifyuser", email_verified=False)
@@ -240,6 +240,11 @@ async def test_email_verification_service(pg_session):
     mail_settings = Settings(
         _env_file=None, ENVIRONMENT="testing", EMAIL_PROVIDER="smtp", SMTP_HOST=""
     )
+
+    async def accept_delivery(message, settings):
+        return None
+
+    monkeypatch.setattr("app.services.mfa_service.deliver_message", accept_delivery)
     raw = await EmailVerificationService.send_verification(
         pg_session, user, user.email, mail_settings
     )

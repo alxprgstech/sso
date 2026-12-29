@@ -5,12 +5,13 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import generate_csrf_token
 from app.config import Settings, get_settings
 from app.core.exceptions import AuthenticationException
+from app.core.identity import canonical_email
 from app.core.privacy import short_user_agent
 from app.core.security import (
     async_hash_password,
@@ -180,10 +181,12 @@ class AuthService:
         attempt = LoginAttempt(username, password, ip_address, user_agent)
 
         await AuthService._consume_login_limits(db, attempt, settings)
-        # Поиск пользователя по username или email
+        # Поиск: точный case-sensitive username, затем регистронезависимый email.
         stmt = (
             select(User)
-            .where((User.username == username) | (User.email == username))
+            .where(
+                (User.username == username) | (func.lower(User.email) == canonical_email(username))
+            )
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -310,7 +313,21 @@ class AuthService:
         removed = (getattr(res, "rowcount", 0) or 0) > 0
         if removed:
             await revoke_oidc_grants(db, user_id)
-        await AuditService.log_event(db, "session_revoked", user_id=user_id, commit=False)
+            await AuditService.log_event(
+                db,
+                "session_revoked",
+                user_id=user_id,
+                details={"revoked_count": 1},
+                commit=False,
+            )
+        else:
+            await AuditService.log_event(
+                db,
+                "session_revoke_miss",
+                user_id=user_id,
+                details={"revoked_count": 0},
+                commit=False,
+            )
         await db.commit()
         return removed
 
@@ -326,10 +343,26 @@ class AuthService:
         if except_session_id:
             stmt = stmt.where(Session.id != except_session_id)
         res = await db.execute(stmt)
+        count = getattr(res, "rowcount", 0) or 0
         await revoke_oidc_grants(db, user_id)
-        await AuditService.log_event(db, "sessions_revoked", user_id=user_id, commit=False)
+        if count > 0:
+            await AuditService.log_event(
+                db,
+                "sessions_revoked",
+                user_id=user_id,
+                details={"revoked_count": count},
+                commit=False,
+            )
+        else:
+            await AuditService.log_event(
+                db,
+                "sessions_revoke_miss",
+                user_id=user_id,
+                details={"revoked_count": 0},
+                commit=False,
+            )
         await db.commit()
-        return getattr(res, "rowcount", 0) or 0
+        return count
 
     @staticmethod
     async def register_user(
@@ -398,7 +431,8 @@ class AuthService:
         )
         owner = await db.scalar(
             select(User.id).where(
-                (User.username == attempt.username) | (User.email == attempt.username)
+                (User.username == attempt.username)
+                | (func.lower(User.email) == canonical_email(attempt.username))
             )
         )
         if owner:

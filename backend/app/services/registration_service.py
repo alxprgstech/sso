@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.core.identity import canonical_email, normalize_username
 from app.core.rate_limit import check_email_request_rate_limit, check_registration_rate_limit
 from app.core.rbac import ROLE_USER
 from app.core.security import async_hash_password, generate_random_token, hash_token
@@ -132,8 +133,8 @@ class RegistrationService:
             raise HTTPException(status_code=403, detail="Регистрация новых пользователей закрыта")
         await check_registration_rate_limit(db, ip_address)
         await check_email_request_rate_limit(db, ip_address)
-        clean_username = username.strip()
-        clean_email = email.strip().lower()
+        clean_username = normalize_username(username)
+        clean_email = canonical_email(email)
         await AuditService.log_event(
             db,
             event_type="registration_attempt",
@@ -334,10 +335,11 @@ class RegistrationService:
             text("SELECT pg_advisory_xact_lock(hashtext(:username))"),
             {"username": pending.username.lower()},
         )
+        pending_email = canonical_email(pending.email)
         existing_user = await db.scalar(
             select(User.id).where(
-                (func.lower(User.username) == pending.username.lower())
-                | (func.lower(User.email) == pending.email)
+                (func.lower(User.username) == pending.username.strip().lower())
+                | (func.lower(User.email) == pending_email)
             )
         )
         if existing_user:
@@ -349,8 +351,8 @@ class RegistrationService:
             await db.flush()
         user = User(
             id=uuid.uuid4(),
-            username=pending.username,
-            email=pending.email,
+            username=pending.username.strip(),
+            email=pending_email,
             is_active=True,
             is_superuser=False,
             email_verified=True,

@@ -7,6 +7,9 @@ const apiMock = vi.hoisted(() => ({
   getPasskeyRegistrationOptions: vi.fn(),
   verifyPasskeyRegistration: vi.fn(),
   getPasskeyCredentials: vi.fn(),
+  changePassword: vi.fn(),
+  clearSessionReadGrant: vi.fn(),
+  requestEmailVerification: vi.fn(),
 }));
 const authMock = vi.hoisted(() => ({
   user: {
@@ -15,6 +18,7 @@ const authMock = vi.hoisted(() => ({
     email: "user@example.test",
     has_totp: false,
     has_passkey: false,
+    mfa_verified: false,
   },
   capabilities: { passkey_enabled: true },
   refreshUser: vi.fn().mockResolvedValue(undefined),
@@ -60,6 +64,11 @@ const submitEvent = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  authMock.user.mfa_verified = false;
+  apiMock.changePassword.mockResolvedValue({
+    status: "ok",
+    message: "Пароль успешно изменён, остальные сессии отозваны",
+  });
   apiMock.getPasskeyRegistrationOptions.mockResolvedValue(creationOptions);
   apiMock.getPasskeyCredentials.mockResolvedValue([]);
   apiMock.verifyPasskeyRegistration.mockResolvedValue({
@@ -210,5 +219,75 @@ describe("useAccountController passkey registration", () => {
     });
 
     expect(apiMock.verifyPasskeyRegistration).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("account assurance and email verification regressions", () => {
+  it("clears the session-read grant and refreshes assurance after password change", async () => {
+    authMock.user.mfa_verified = true;
+    const { result } = renderHook(() => useAccountController());
+    act(() => {
+      result.current.setCurrentPassword("CurrentPassword123!");
+      result.current.setNewPassword("NewPasswordRegression2026!");
+      result.current.setConfirmPassword("NewPasswordRegression2026!");
+    });
+
+    await act(async () => {
+      await result.current.handleChangePassword(submitEvent());
+    });
+
+    expect(apiMock.changePassword).toHaveBeenCalledWith(
+      "CurrentPassword123!",
+      "NewPasswordRegression2026!",
+    );
+    expect(apiMock.clearSessionReadGrant).toHaveBeenCalledTimes(1);
+    expect(authMock.refreshUser).toHaveBeenCalledWith({ resetAssuranceFor: "synthetic-user" });
+    expect(result.current.passwordSuccess).toMatch(
+      /подтверждение второго фактора сброшено/,
+    );
+  });
+
+  it("keeps the server message when the session had no elevated assurance", async () => {
+    const { result } = renderHook(() => useAccountController());
+    act(() => {
+      result.current.setCurrentPassword("CurrentPassword123!");
+      result.current.setNewPassword("NewPasswordRegression2026!");
+      result.current.setConfirmPassword("NewPasswordRegression2026!");
+    });
+
+    await act(async () => {
+      await result.current.handleChangePassword(submitEvent());
+    });
+
+    expect(result.current.passwordSuccess).toBe(
+      "Пароль успешно изменён, остальные сессии отозваны",
+    );
+    expect(authMock.refreshUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows only an error and no success when email verification delivery fails", async () => {
+    apiMock.requestEmailVerification.mockRejectedValue(
+      new Error("Не удалось отправить письмо с подтверждением. Попробуйте позже."),
+    );
+    const { result } = renderHook(() => useAccountController());
+    await act(async () => {
+      await result.current.handleRequestEmailVerification();
+    });
+    expect(result.current.emailError).toContain("Не удалось отправить письмо");
+    expect(result.current.emailSuccess).toBeNull();
+    expect(result.current.emailLoading).toBe(false);
+  });
+
+  it("shows the server delivery message after an actual successful request", async () => {
+    apiMock.requestEmailVerification.mockResolvedValue({
+      status: "ok",
+      message: "Письмо с подтверждением отправлено на user@example.test",
+    });
+    const { result } = renderHook(() => useAccountController());
+    await act(async () => {
+      await result.current.handleRequestEmailVerification();
+    });
+    expect(result.current.emailSuccess).toContain("отправлено");
+    expect(result.current.emailError).toBeNull();
   });
 });

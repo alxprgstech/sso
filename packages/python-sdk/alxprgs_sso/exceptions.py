@@ -4,7 +4,7 @@ from __future__ import annotations
 class SSOError(Exception):
     """Базовое исключение библиотеки alxprgs-sso."""
 
-    def __init__(self, message: str, details: dict | None = None) -> None:
+    def __init__(self, message: str, details: dict[str, object] | None = None) -> None:
         super().__init__(message)
         self.message = message
         self.details = details or {}
@@ -78,3 +78,27 @@ class StepUpReplayError(StepUpRejectedError):
 
 class StepUpBindingError(InvalidTokenError):
     """Signed proof does not match the expected issuer/audience/transaction."""
+
+
+class DiscoveryError(SSOError):
+    """The configured authority could not be confirmed."""
+
+
+class JwksUnavailableError(ConfigurationError):
+    """No usable issuer keys; compatibility subclass of ConfigurationError."""
+
+
+class NetworkError(SSOError):
+    """No usable upstream response; never includes request material."""
+
+
+class ProtocolError(SSOError):
+    """Unexpected or refused OAuth response."""
+
+
+class StepUpProtocolError(StepUpRejectedError, ProtocolError):
+    """Malformed or unexpected step-up reply, retaining the legacy rejection type."""
+
+
+class AuthorizationError(InsufficientPermissionsError):
+    """The RP must obtain authorization again."""

@@ -210,7 +210,11 @@ def test_sdk_fastapi_security_dependency():
         roles=["admin", "user"],
     )
 
-    with patch.object(client, "verify_access_token") as mock_verify:
+    with (
+        patch.object(client, "verify_access_token") as mock_verify,
+        patch.object(client, "validate_access_token") as mock_async_verify,
+    ):
+        mock_async_verify.side_effect = lambda token, *, audience: mock_verify(token)
         mock_verify.return_value = user_claims
 
         # 2. Обычный пользователь на защищенном эндпоинте -> 200
@@ -372,7 +376,7 @@ async def test_sdk_handle_web_callback_csrf_and_success():
         token_type="Bearer",
     )
 
-    with patch.object(client, "get_jwks", return_value=server_jwks):
+    with patch.object(client, "get_jwks_async", return_value=server_jwks):
         with patch.object(
             client, "exchange_code_for_tokens", new_callable=AsyncMock
         ) as mock_exchange:

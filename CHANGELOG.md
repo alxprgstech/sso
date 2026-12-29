@@ -7,8 +7,40 @@
 
 ## [Unreleased]
 
+### Добавлено
+
+- #45: автономный адаптивный maintenance 503 с оригинальной SVG и отдельной CSP, доставляемый штатной установкой и обновлением.
+- #66–#69: общий контракт SDK и подписанные синтетические векторы, async-first Python SDK с совместимым sync API, новый Rust SDK (reqwest/rustls, Axum/Tower), дифференциальная и current/previous OP приёмка.
+- #70: Markdown для четырёх публичных legal routes; negotiating GET/HEAD, Vary/ETag, no-store ошибок, без новых прав.
+
+### Безопасность
+
+- #62–#64: OIDC ограничен действующей full session, канонический scope, query-only response mode и явный отказ неподдерживаемой ACR negotiation. Дополнительная locked проверка MFA/idle.
+- Повторный аудит #48/#49/#50/#58/#59/#65: race-safe session/profile/step-up state, pool timeout, migration collision fence и email ownership. Строгая валидация токенов, JOSE, JWKS и bounded stale в обоих SDK.
+- Исправления зависимостей filelock, Vite/eslint/транзитивные pins из #72 и parse5; точечная проверка не-секретных fingerprints без отключения scanner.
+- #56: default-on MFA в документах и draft Terms; новая версия требует отдельного согласия пользователя после утверждения владельцем.
+
+### Исправлено
+
+- #55: `PATCH /api/v1/admin/users/{id}` перечитывает пользователя с `populate_existing` после commit, поэтому возвращает фактические роли, согласованные с `user_roles` PostgreSQL.
+- #58: после успешной смены пароля UI очищает session-read grant и обновляет `AuthContext` через `refreshUser()`; текущая сессия сохраняется, assurance сбрасывается, администратор сразу видит требование подтвердить фактор без reload.
+- #59: `StepUpPage` показывает только следующий допустимый фактор (`password` → второй фактор), подсказывает оставшиеся шаги; серверная проверка порядка и сценарии cancel/redirect сохранены.
+- #60: сообщение resend регистрации единое и условное («Если заявка ещё действительна…»), не утверждает отправку при нейтральном 202 и сохраняет анти-энумерацию.
+- #65: ошибка доставки email verification возвращает аутентифицированному запросу `503 email_delivery_failed` без ложного success; `email_verification_requested` пишется только после доставки, новый токен не сохраняется при ошибке, публичный ответ остаётся нейтральным и не раскрывает существование аккаунта.
+- #49: временная недоступность PostgreSQL отдаётся структурированным JSON `503` (`service_unavailable`, для `/oauth/*` — `temporarily_unavailable`) с `Retry-After: 2`; SQL/DSN/текст исключения не попадают в ответ/логи, `IntegrityError` остаётся `409`, `ProgrammingError`/`DataError` не маскируются, восстановление без перезапуска процесса; ADR-0040.
+- #50: единая канонизация email `strip().lower()` во всех путях записи/поиска, регистронезависимый email-вход до 255 символов при сохранении регистрозависимости username, миграция `0017_canonical_email_uniqueness` с проверкой коллизий без слияния/удаления аккаунтов, безопасные legacy-дубликаты в email verification и privacy erasure; ADR-0041.
+- #51: лимиты Pydantic-схем согласованы с колонками PostgreSQL через `core/limits.py` (redirect URIs 512, passkey name 128, roles 50, email 255) — 422 вместо 500 на превышении.
+- #48: `refreshUser` различает 401 и временные 5xx/network/403: сохраняет пользователя, показывает повторяемую ошибку `SessionNotice` и восстанавливает интерфейс без перезагрузки; Playwright-скриншоты в `docs/tasks/sso-audit-backlog/screenshots/`.
+- #57: актуализированы head миграций и исторические разделы README/operations/02/data-model/releases/migration; добавлен docs-check против `database_policy.SCHEMA_REVISION`.
+- #47: удаление auth/OIDC cookie через единый helper с атрибутами установки (`Secure`/`Path=/`/без `Domain` для `__Host-`, `alx_session` в dev HTTP); проверено в реальном Chromium на HTTPS и HTTP, включая logout, OIDC logout, interaction, временный пароль и отмену удаления.
+- #52: Passkey-аудит различает login, session elevation, security reauth, external step-up, deletion request/cancel и нейтральный неизвестный purpose.
+- #53: route-шаблоны access-логов доступны без Sentry; query/заголовки/тела/IP не логируются.
+- #54: выпуск/ротация refresh-токенов, отзыв прежнего токена и аудит выполняются одной транзакцией; сбой аудита откатывается, повтор со старым токеном успешен.
+- #61: `session_revoked`/`sessions_revoked` пишутся только при фактическом удалении; miss-события отделены и не содержат ID сессии.
+
 ### Изменено
 
+- Добавлены `PUT /api/v1/admin/clients/{client_id}/redirect-uris` (admin + свежая reauth + CSRF, точная проверка URI, явное подтверждение удаления старых URI, аудит количеств) и UI редактирования Redirect URIs; `deny` hosted step-up возвращает зарегистрированный redirect с `error=access_denied` + `state`/`iss` без `code`, а UI SSO возвращает оператора в приложение. Описание операции должно быть минимальным и без ПД; [ADR-0039](docs/adr/0039-client-redirect-uri-lifecycle.md). Production-клиенты и настройки не изменялись.
 - Общий с MP deploy driver из `.github`: неизменяемый digest build проверяется перед verify/upload, ограничения архива и SSH едины, report требует успешного public-check и точного SHA backend/frontend. Inbox/scp, CI/manual gates, preflight/no-op и ctl сохранены; [ADR-0037](docs/adr/0037-shared-deployment-driver.md). Реализация: [implementation b46532a](https://github.com/alxprgstech/sso/commit/b46532a81319daf890f3ec4195fe3ddf00349b06); production не запускался.
 - `ssoctl` собирается из общего оператора `alxprgstech/ctl` и устанавливается из закреплённой вендорной копии (`deploy/ec2/operator/ssoctl.py`, пин — `deploy/ec2/operator-provenance.json`); `deploy/ec2/ssoctl.py` — тонкая точка входа, которая проверяет пин и исполняет артефакт. Команды, установленный путь, sudoers/ограничения `ssodeploy`, протокол `ssoctl-result` и все серверные сценарии не изменились. `ssoctl --version` — новый и не требует root, приложения, Docker, конфигурации и сети; `status` дополнен строками `operator_*`. `self-update` устанавливает поставку ctl (`dist/ssoctl` + `dist/ctl-manifest.json`) по одному закреплённому commit и требует согласия манифеста, digest и встроенного provenance; read-only GitHub-токен теперь выдаётся на `alxprgstech/ctl`. Общая реализация: [ctl 93c85a4](https://github.com/alxprgstech/ctl/commit/93c85a48853b71f88380035058838620ee456ab9). GitHub CI/CD этим изменением не запускался, сервер и production не изменялись.
 - MFA default-on: TOTP, Passkey и Recovery codes доступны без ручных env-переменных; explicit-disabled профиль сохранён для диагностики/fail-closed. `REQUIRE_ADMIN_MFA=true` по умолчанию.

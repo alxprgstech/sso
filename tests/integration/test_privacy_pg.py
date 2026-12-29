@@ -402,6 +402,45 @@ async def test_retention_is_independent_from_rate_limits_and_refresh_replay(pg_s
     assert get_settings().REFRESH_FAMILY_MAX_LIFETIME_SECONDS > 0
 
 
+async def test_last_admin_role_transition_preserves_checked_snapshot(pg_session, monkeypatch):
+    from app.core.rbac import ROLE_ADMIN
+    from app.services import admin_user_service
+    from app.services.admin_service import AdminService
+
+    # The sole administrator has the role, not the superuser flag. Explicitly
+    # clearing roles is guarded; omitting the role update leaves it intact.
+    admin = await AdminService.create_user(
+        pg_session, "role_admin", "role-admin@example.test", PASSWORD, roles=[ROLE_ADMIN]
+    )
+    admin_id = admin.id
+    unchanged = await AdminService.update_user(pg_session, admin_id, admin)
+    assert {role.name for role in unchanged.roles} == {ROLE_ADMIN}
+    audit_count = await pg_session.scalar(select(func.count()).select_from(AuditEvent))
+    with pytest.raises(AuthorizationException):
+        await AdminService.update_user(pg_session, admin_id, unchanged, roles=[])
+    await pg_session.rollback()
+    unchanged = await AdminService.get_user_by_id(pg_session, admin_id)
+    assert unchanged is not None
+    assert {role.name for role in unchanged.roles} == {ROLE_ADMIN}
+    assert await pg_session.scalar(select(func.count()).select_from(AuditEvent)) == audit_count
+
+    # A mutable list held by another in-process caller can change across an
+    # awaited operation. Both the invariant and actual role update must use
+    # the same snapshot. The database and real mutation helper are not mocked.
+    requested_roles = [ROLE_ADMIN]
+    change_email = admin_user_service._change_email
+
+    async def concurrent_caller_change(*args, **kwargs):
+        requested_roles.clear()
+        return await change_email(*args, **kwargs)
+
+    monkeypatch.setattr(admin_user_service, "_change_email", concurrent_caller_change)
+    updated = await AdminService.update_user(pg_session, admin_id, unchanged, roles=requested_roles)
+    assert requested_roles == []
+    assert {role.name for role in updated.roles} == {ROLE_ADMIN}
+    assert await pg_session.scalar(select(func.count()).select_from(AuditEvent)) == audit_count
+
+
 async def test_last_admin_with_multiple_roles_and_competing_block(pg_session, pg_engine):
     from app.core.rbac import ROLE_ADMIN, ROLE_USER
     from app.models.user import Role, UserRole

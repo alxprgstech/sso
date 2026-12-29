@@ -4,11 +4,10 @@ from dataclasses import dataclass
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
-    get_cookie_name,
     get_current_session,
     get_current_user,
     get_optional_current_user,
@@ -19,7 +18,9 @@ from app.api.deps import (
 )
 from app.api.profile import build_user_profile
 from app.config import Settings, get_settings
+from app.core.cookies import AuthCookiePolicy, set_auth_cookie
 from app.core.exceptions import AuthenticationException
+from app.core.identity import canonical_email
 from app.core.rate_limit import get_client_ip
 from app.database import get_db
 from app.models.mfa import WebAuthnCredential
@@ -46,6 +47,7 @@ from app.services.mfa_service import (
     PasskeyRegistration,
     PasskeyAuthentication,
 )
+from app.services.ses_email import SESEmailDeliveryError
 from app.services.verification_email import request_details
 from app.services.webauthn_assertion import validated_credential_id
 
@@ -121,15 +123,10 @@ async def verify_totp_login(
         ),
     )
 
-    cookie_name = get_cookie_name(settings, request)
-    is_secure = (request.url.scheme == "https") or (settings.ENVIRONMENT == "production")
-    response.set_cookie(
-        key=cookie_name,
-        value=raw_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/",
+    set_auth_cookie(
+        response,
+        AuthCookiePolicy(request, settings),
+        raw_token,
         max_age=settings.SESSION_ABSOLUTE_TIMEOUT_SECONDS,
     )
 
@@ -206,15 +203,10 @@ async def verify_recovery_code_login(
         ),
     )
 
-    cookie_name = get_cookie_name(settings, request)
-    is_secure = (request.url.scheme == "https") or (settings.ENVIRONMENT == "production")
-    response.set_cookie(
-        key=cookie_name,
-        value=raw_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/",
+    set_auth_cookie(
+        response,
+        AuthCookiePolicy(request, settings),
+        raw_token,
         max_age=settings.SESSION_ABSOLUTE_TIMEOUT_SECONDS,
     )
 
@@ -361,15 +353,10 @@ async def passkey_auth_verify(
         ),
     )
 
-    cookie_name = get_cookie_name(settings, request)
-    is_secure = (request.url.scheme == "https") or (settings.ENVIRONMENT == "production")
-    response.set_cookie(
-        key=cookie_name,
-        value=raw_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/",
+    set_auth_cookie(
+        response,
+        AuthCookiePolicy(request, settings),
+        raw_token,
         max_age=settings.SESSION_ABSOLUTE_TIMEOUT_SECONDS,
     )
 
@@ -422,45 +409,102 @@ class EmailRequestContext:
     settings: Settings
 
 
+async def _locked_email_actor(context: EmailRequestContext, user: User) -> tuple[User, Session]:
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.services.security_state import lock_user, revision
+
+    # Authentication and rate limiting commit before the handler. Recheck the
+    # actor under the same lock as the address comparison and token issuance.
+    session = await get_current_session(context.request, context.db, context.settings)
+    await verify_csrf(context.request, session, context.settings)
+    current = await lock_user(context.db, user.id)
+    now = datetime.now(timezone.utc)
+    live_session = await context.db.scalar(
+        select(Session)
+        .where(
+            Session.id == session.id,
+            Session.user_id == current.id,
+            Session.security_revision == revision(current),
+            Session.expires_at > now,
+            Session.last_activity_at
+            > now - timedelta(seconds=context.settings.SESSION_IDLE_TIMEOUT_SECONDS),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if live_session is None:
+        raise AuthenticationException("Сессия больше не действительна")
+    await get_current_user(context.request, live_session, context.db, context.settings)
+    return current, live_session
+
+
 async def _request_user_email(
     context: EmailRequestContext, user: User, email: str | None
 ) -> dict[str, str]:
-    cookie_name = get_cookie_name(context.settings, context.request)
-    if context.request.cookies.get(cookie_name):
-        session = await get_current_session(context.request, context.db, context.settings)
-        await verify_csrf(context.request, session, context.settings)
-
-    target_email = (email or user.email).strip().lower()
-    if target_email != user.email:
+    user, session = await _locked_email_actor(context, user)
+    target_email = canonical_email(email or user.email)
+    if target_email != canonical_email(user.email):
         from app.services.reauthentication_service import consume
 
-        session = await get_current_session(context.request, context.db, context.settings)
         await consume(context.db, user, session, context.request)
-    await EmailVerificationService.send_verification(
-        context.db,
-        user,
-        target_email,
-        context.settings,
-        request_details(context.request, context.settings),
-    )
+    try:
+        await EmailVerificationService.send_verification(
+            context.db,
+            user,
+            target_email,
+            context.settings,
+            request_details(context.request, context.settings),
+        )
+    except SESEmailDeliveryError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "email_delivery_failed",
+                "detail": "Не удалось отправить письмо с подтверждением. Попробуйте позже.",
+            },
+        ) from error
     return {"status": "ok", "message": f"Письмо с подтверждением отправлено на {target_email}"}
 
 
 async def _request_unverified_email(context: EmailRequestContext, email: str) -> None:
     from sqlalchemy import func, select
 
-    clean_email = email.strip().lower()
-    stmt = select(User).where(func.lower(User.email) == clean_email)
-    target_user = (await context.db.execute(stmt)).scalar_one_or_none()
+    clean_email = canonical_email(email)
+    # Legacy case-variant duplicates must yield the same neutral response, not
+    # MultipleResultsFound / 500. Never choose one of several matching accounts.
+    result = await context.db.execute(
+        select(User)
+        .where(func.lower(User.email) == clean_email)
+        .order_by(User.id)
+        .limit(2)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    target_users = list(result.scalars().all())
 
-    if target_user and not target_user.email_verified:
+    if len(target_users) != 1:
+        return
+    target = target_users[0]
+    if not target.is_active:
+        return
+    if target.email_verified:
+        return
+    try:
         await EmailVerificationService.send_verification(
             context.db,
-            target_user,
+            target,
             clean_email,
             context.settings,
             request_details(context.request, context.settings),
         )
+    except SESEmailDeliveryError:
+        # The public endpoint must not distinguish a known address whose
+        # provider failed from an unknown address: keep the same neutral
+        # response while only the failure audit records the event.
+        return
 
 
 @email_router.post("/request")
@@ -502,7 +546,7 @@ async def request_email_verification(
     # Возвращаем нейтральный ответ
     return {
         "status": "ok",
-        "message": "Если указанный адрес зарегистрирован в системе, на него отправлено письмо с подтверждением",
+        "message": "Если указанный адрес зарегистрирован в системе, проверьте почту.",
     }
 
 

@@ -1,3 +1,4 @@
+import { legalRepresentations } from "./legal-representations.ts";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -20,7 +21,7 @@ const backendTarget = process.env.VITE_BACKEND_TARGET || "http://localhost:8000"
 // https://vitejs.dev/config/
 export default defineConfig({
   define: { __BUILD_IDENTITY__: JSON.stringify(identity) },
-  plugins: [react(), tailwindcss(), ...(releaseBuild ? [sentryVitePlugin({
+  plugins: [legalRepresentations(backendTarget), react(), tailwindcss(), ...(releaseBuild ? [sentryVitePlugin({
     org: "offline", project: "alxprgs-sso-frontend", telemetry: false, debug: false,
     sourcemaps: { disable: "disable-upload" },
     release: { name: identity.release, create: false, finalize: false },

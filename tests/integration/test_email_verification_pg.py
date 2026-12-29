@@ -171,7 +171,7 @@ async def test_email_verification_ses_provider_with_fake_client_pg(
 @pytest.mark.postgres
 @pytest.mark.asyncio
 async def test_email_verification_full_unverified_flow_no_policy_bypass(
-    pg_session: AsyncSession, pg_client: httpx.AsyncClient
+    pg_session: AsyncSession, pg_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
     """
     G4-EMAIL: Сквозной жизненный цикл подтверждения email в enabled-профиле
@@ -185,6 +185,11 @@ async def test_email_verification_full_unverified_flow_no_policy_bypass(
     7. Успешный последующий вход по паролю и получение сессии.
     8. Отсутствие эскалации привилегий (роль остается 'user').
     """
+
+    async def accept_delivery(message, settings):
+        return None
+
+    monkeypatch.setattr("app.services.mfa_service.deliver_message", accept_delivery)
 
     def _get_enabled_settings() -> Settings:
         current = get_settings()
@@ -381,13 +386,37 @@ async def test_email_verification_local_smtp_delivery_and_failure_resilience(
     app.dependency_overrides[get_settings] = _get_failing_smtp_settings
 
     try:
+        requested_before = (
+            await pg_session.scalar(
+                text(
+                    "SELECT count(*) FROM audit_events "
+                    "WHERE event_type = 'email_verification_requested'"
+                )
+            )
+            or 0
+        )
         # Запрос подтверждения при мертвом SMTP
         fail_req = await pg_client.post(
             "/api/v1/mfa/email/request",
             json={"email": "smtp_test@alxprgs.tech"},
         )
-        # Эндпоинт не падает со статусом 500, возвращает 200 OK
+        # Публичный путь не падает 500 и не раскрывает существование адреса:
+        # ответ остаётся нейтральным, не утверждая об отправке письма.
         assert fail_req.status_code == 200
+        assert fail_req.json()["message"] == (
+            "Если указанный адрес зарегистрирован в системе, проверьте почту."
+        )
+        assert "отправлено" not in fail_req.json()["message"]
+        requested_after = (
+            await pg_session.scalar(
+                text(
+                    "SELECT count(*) FROM audit_events "
+                    "WHERE event_type = 'email_verification_requested'"
+                )
+            )
+            or 0
+        )
+        assert requested_after == requested_before
 
         # В PostgreSQL аудите зафиксировано событие email_delivery_failed
         audit_check = await pg_session.execute(
@@ -402,7 +431,7 @@ async def test_email_verification_local_smtp_delivery_and_failure_resilience(
 @pytest.mark.postgres
 @pytest.mark.asyncio
 async def test_email_verification_negative_expired_reused_and_rate_limit(
-    pg_session: AsyncSession, pg_client: httpx.AsyncClient
+    pg_session: AsyncSession, pg_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
     """
     G4-EMAIL: Негативные сценарии:
@@ -412,6 +441,11 @@ async def test_email_verification_negative_expired_reused_and_rate_limit(
     4. Превышение лимита запросов (Rate Limiting) -> HTTP 429.
     5. Защита от перечисления аккаунтов (Account Enumeration) -> нейтральный ответ 200.
     """
+
+    async def accept_delivery(message, settings):
+        return None
+
+    monkeypatch.setattr("app.services.mfa_service.deliver_message", accept_delivery)
 
     def _get_enabled_settings() -> Settings:
         current = get_settings()

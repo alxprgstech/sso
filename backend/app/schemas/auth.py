@@ -6,12 +6,27 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.identity import (
+    EMAIL_MIN_LENGTH,
+    EMAIL_PATTERN,
+    IDENTIFIER_MAX_LENGTH,
+    USERNAME_MIN_LENGTH,
+    USERNAME_PATTERN,
+    validate_email,
+    validate_username,
+)
+from app.core.limits import EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH
 from app.core.security import validate_new_password
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(..., min_length=1, max_length=64)
+    username: str = Field(..., min_length=1, max_length=IDENTIFIER_MAX_LENGTH)
     password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def strip_login_identifier(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class TelemetryConfigResponse(BaseModel):
@@ -102,14 +117,34 @@ class RegisterRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    username: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
-    email: str = Field(..., min_length=5, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    username: str = Field(
+        ...,
+        min_length=USERNAME_MIN_LENGTH,
+        max_length=USERNAME_MAX_LENGTH,
+        pattern=USERNAME_PATTERN,
+    )
+    email: str = Field(
+        ...,
+        min_length=EMAIL_MIN_LENGTH,
+        max_length=EMAIL_MAX_LENGTH,
+        pattern=EMAIL_PATTERN,
+    )
     password: str = Field(..., min_length=15, max_length=128)
     _password_policy = field_validator("password")(validate_new_password)
     confirm_password: str = Field(..., min_length=15, max_length=128)
     terms_accepted: Literal[True]
     data_processing_consent: Literal[True]
     legal_versions: dict[str, str]
+
+    @field_validator("username")
+    @classmethod
+    def username_policy(cls, value: str) -> str:
+        return validate_username(value)
+
+    @field_validator("email")
+    @classmethod
+    def email_policy(cls, value: str) -> str:
+        return validate_email(value)
 
     @field_validator("terms_accepted", "data_processing_consent", mode="before")
     @classmethod

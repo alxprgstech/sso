@@ -64,9 +64,9 @@ python scripts/rotate_keys.py --kind rsa --output-dir <новый-защищён
 2. Перед rollout проверьте администраторов и настроенные факторы (`totp_credentials.is_confirmed`, `webauthn_credentials`); парольный вход без MFA после обновления даст только onboarding. Убедитесь, что владелец может пройти настройку TOTP/Passkey и что email/HTTPS/WebAuthn origin корректны.
 3. Сделайте backup БД и `runtime.env` по [инструкции](ec2-deployment.md); запишите текущий SHA/sequence.
 4. Для существующих явных `false` используйте `sudo ssoctl enable-mfa`: меняются только четыре ключа, создаётся private backup, остальные значения/секреты сохраняются. Для новой установки `ssoctl configure` уже создаёт `true`.
-5. Разверните тот же проверенный SHA и примените миграцию `0016_session_assurance`. Все старые сессии/grants становятся non-assured; администраторы должны пройти onboarding и подтвердить фактор. Это ожидаемо и не является сбоем.
+5. Разверните тот же проверенный SHA и выполните `alembic upgrade head` (историческая миграция MFA — `0016_session_assurance`; текущий head — `0017_canonical_email_uniqueness`). Все старые сессии/grants становятся non-assured; администраторы должны пройти onboarding и подтвердить фактор. Это ожидаемо и не является сбоем.
 6. Проверьте `/api/v1/auth/capabilities`: `totp_enabled`, `passkey_enabled`, `recovery_codes_enabled`, `admin_mfa_required` = true. Проверьте вход обычного пользователя, admin onboarding, fresh elevation и admin API.
-7. Rollback: верните предыдущий release и `runtime.env` из backup. Не откатывайте только backend без совместимой схемы; `0016` downgrade удаляет assurance-колонки, все browser sessions и authorization codes и отзывает refresh tokens, чтобы старый код не получил non-assured grants как admin. После rollback пользователи выполнят новый вход. Если нужен временный explicit-disabled профиль, задайте `FEATURE_*=false` и `REQUIRE_ADMIN_MFA=false` отдельным решением владельца и задокументируйте причину; это не должно затрагивать production users/секреты.
+7. Rollback: верните предыдущий release и `runtime.env` из backup. Не откатывайте только backend без совместимой схемы; исторический `0016` downgrade удаляет assurance-колонки, все browser sessions и authorization codes и отзывает refresh tokens, чтобы старый код не получил non-assured grants как admin. После rollback пользователи выполнят новый вход. Если нужен временный explicit-disabled профиль, задайте `FEATURE_*=false` и `REQUIRE_ADMIN_MFA=false` отдельным решением владельца и задокументируйте причину; это не должно затрагивать production users/секреты.
 
 `mfa-status` и `enable-mfa` не перезапускают сервисы и не выполняют CD. Production-изменения выполняет владелец после отдельного разрешения.
 
@@ -270,7 +270,7 @@ CLI проверяет точную БД/login, отсутствие други�
 чужие таблицы не передаёт, `REASSIGN OWNED` для всего cluster не используется. Ошибка
 откатывает handoff. Флаг maintenance подтверждает, что оператор остановил workload.
 Затем миграции выполнять как `sso_migrator`, backend запускать как `sso_runtime`,
-проверить head0010_registration_session, readiness, login и отказ runtime CREATE/ALTER/DROP.
+проверить `alembic -c alembic.ini current` на текущем head `0017_canonical_email_uniqueness` (источник истины — `database_policy.SCHEMA_REVISION`), readiness, login и отказ runtime CREATE/ALTER/DROP.
 Production startup отвергает повышенную runtime роль, ownership/CREATE schema и schema drift.
 Не выдавайте runtime роль migrator membership для обхода отказа.
 
