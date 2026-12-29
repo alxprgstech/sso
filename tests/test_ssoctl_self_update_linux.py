@@ -221,13 +221,13 @@ def test_repeated_updates_never_overwrite_a_backup(operator, monkeypatch):
     # This fixture substitutes only the trusted download boundary.
     revisions = [
         re.sub(
-            rb'^(CTL_PROVENANCE = .*?"version": )"1\.4\.1"\}$',
+            rb'^(CTL_PROVENANCE = .*?"version": )"1\.4\.2"\}$',
             lambda m: m[1] + f'"1.4.{version}"}}'.encode(),
             SOURCE,
             count=1,
             flags=re.MULTILINE,
         )
-        for version in range(2, 7)
+        for version in range(3, 8)
     ]
     assert len(set(revisions)) == 5 and all(candidate != SOURCE for candidate in revisions)
     for candidate in revisions:

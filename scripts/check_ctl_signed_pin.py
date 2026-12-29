@@ -1,4 +1,4 @@
-"""Export and qualify a signed CTL 1.4.1 SSO pin without applying it.
+"""Export and qualify a signed CTL 1.4.2 SSO pin without applying it.
 
 Only run from an owner-reviewed CTL checkout and with the independently
 confirmed full main SHA and DER public-key fingerprint. No signing, network,
@@ -145,12 +145,12 @@ def _validate_pin_binding(trust: TrustedInput, receipt: dict, record: dict) -> N
         "project": "sso",
         "ctl_repository": "alxprgstech/ctl",
         "ctl_delivery_commit": trust.expected_main,
-        "ctl_version": "1.4.1",
+        "ctl_version": "1.4.2",
         "artifact_path": "dist/ssoctl",
         "installed_path": "/opt/alxprgs-sso/tools/ssoctl.py",
     }
     if receipt.get("record") != record or any(record.get(k) != v for k, v in bindings.items()):
-        raise GateError("CTL signed export is not the expected SSO 1.4.1 pin")
+        raise GateError("CTL signed export is not the expected SSO 1.4.2 pin")
     if receipt.get("public_key_sha256") != trust.fingerprint:
         raise GateError("CTL export trust fingerprint mismatch")
 
