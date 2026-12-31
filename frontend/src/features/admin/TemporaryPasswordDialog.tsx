@@ -1,5 +1,5 @@
 import React from "react";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import { AccessibleDialog } from "../../components/AccessibleDialog";
 import { Alert, Button, PasswordInput } from "../../components/ui/controls";
 import type { AdminUser } from "../../types/api";
@@ -16,6 +16,12 @@ export function canResetTemporaryPassword(
     target.roles.length > 0 &&
     target.roles.every((role) => role === "user"),
   );
+}
+
+function isPasswordPolicyRefusal(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status !== 422) return false;
+  return error.code === "invalid_request";
 }
 
 export function TemporaryPasswordDialog({
@@ -58,10 +64,12 @@ export function TemporaryPasswordDialog({
     setError("");
     try {
       await api.updateAdminUser(target.id, { new_password: password });
-    } catch {
+    } catch (error: unknown) {
       clear();
       setError(
-        "Не удалось подтвердить сброс пароля. Проверьте сессию и повторите действие только при необходимости.",
+        isPasswordPolicyRefusal(error)
+          ? "Пароль не соответствует требованиям безопасности. Выберите другой пароль."
+          : "Не удалось подтвердить сброс пароля. Проверьте сессию и повторите действие только при необходимости.",
       );
       return;
     } finally {

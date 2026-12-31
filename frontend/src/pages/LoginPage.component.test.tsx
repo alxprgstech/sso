@@ -46,7 +46,7 @@ vi.mock("../components/RelyingPartyContext", () => ({
 }));
 
 const NEUTRAL =
-  "Если указанный адрес зарегистрирован и требует подтверждения, проверьте почту и откройте ссылку из письма.";
+  "Если указанный адрес зарегистрирован и требует подтверждения, проверьте почту и откройте ссылку из письма. Если писем несколько, используйте ссылку из последнего.";
 function mount() {
   render(
     <MemoryRouter>
@@ -93,6 +93,20 @@ it("opens email verification even with registration closed, sends only after exp
     "new@example.test",
   );
   expect(mocks.login).not.toHaveBeenCalled();
+});
+
+it("accepts a Unicode email and lets the backend validate it", async () => {
+  mount();
+  open();
+  fireEvent.change(emailInput(), { target: { value: "тест@пример.рф" } });
+  expect(emailInput().type).toBe("text");
+  expect(emailInput().inputMode).toBe("email");
+  expect(emailInput().checkValidity()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Запросить письмо" }));
+  await screen.findByText(NEUTRAL);
+  expect(mocks.requestAnonymousEmailVerification).toHaveBeenCalledWith(
+    "тест@пример.рф",
+  );
 });
 
 it("uses explicit email-verification error and does not send automatically or retain password", async () => {

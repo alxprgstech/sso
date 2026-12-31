@@ -280,3 +280,140 @@ test.describe("ALXPRGS SSO End-to-End Suite", () => {
     ).toBeNull();
   });
 });
+
+test.describe("Existing-account onboarding on guarded default-off PostgreSQL", () => {
+  const origin = process.env.PLAYWRIGHT_BASE_URL || "http://localhost:5173";
+  const target = `privacy_e2e_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const original = "PasskeyE2E2026!"; // pragma: allowlist secret
+  const temporary = "OnboardingSyntheticTemporary2026!"; // pragma: allowlist secret
+  const permanent = "OnboardingSyntheticPermanent2026!"; // pragma: allowlist secret
+  const administrator = "ComposeAdminPass2026!"; // pragma: allowlist secret
+
+  test.beforeAll(async () => {
+    const url = new URL(origin);
+    if (!["localhost", "127.0.0.1"].includes(url.hostname) || url.protocol !== "http:") {
+      throw new Error("Onboarding test requires loopback fixture");
+    }
+    if (!process.env.PYTHON_BIN || !process.env.TEST_DATABASE_URL || process.env.REQUIRE_ADMIN_MFA !== "false") {
+      throw new Error("Guarded default-off test fixture is required");
+    }
+    const capabilities = await fetch(`${origin}/api/v1/auth/capabilities`);
+    expect(capabilities.status).toBe(200);
+    const caps = await capabilities.json();
+    expect(caps.totp_enabled).toBe(false);
+    expect(caps.passkey_enabled).toBe(false);
+    execFileSync(process.env.PYTHON_BIN, [path.resolve(__dirname, "../../scripts/prepare_e2e_data.py"), "--reset-rate-limits"], {
+      env: { ...process.env, PRIVACY_E2E_USERNAME: target },
+      stdio: "inherit",
+    });
+  });
+
+  test("anonymous Unicode and verified-address requests have identical neutral receipts", async ({ page }) => {
+    await page.goto("/login");
+    await expect(page.getByRole("button", { name: "Зарегистрироваться" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Подтвердить адрес электронной почты" }).click();
+    const receipts: unknown[] = [];
+    for (const address of [`Тест-${target}@example.test`, "e2e_sso@example.test"]) {
+      await page.getByLabel("Email адрес").fill(address);
+      const received = page.waitForResponse(response => response.url().endsWith("/api/v1/mfa/email/request") && response.request().method() === "POST");
+      await page.getByRole("button", { name: "Запросить письмо" }).click();
+      const response = await received;
+      expect(response.status()).toBe(200);
+      expect(response.request().postDataJSON()).toEqual({ email: address });
+      const headers = await response.request().allHeaders();
+      expect(headers.cookie).toBeUndefined();
+      expect(headers["x-csrf-token"]).toBeUndefined();
+      expect(headers["x-reauthentication"]).toBeUndefined();
+      receipts.push(await response.json());
+      await expect(page.getByText(/Если указанный адрес зарегистрирован и требует подтверждения/)).toBeVisible();
+      await expect(page.getByText(/ссылку из последнего/)).toBeVisible();
+    }
+    expect(receipts[0]).toEqual(receipts[1]);
+    await page.getByRole("button", { name: "Назад ко входу" }).click();
+    await expect(page.getByRole("heading", { name: "Вход в ALXPRGS" })).toBeVisible();
+  });
+
+  test("password policy refusal, real admin reset and one-time restricted password lifecycle", async ({ page, browser }) => {
+    test.setTimeout(90000);
+    async function loginUi(destination: import("@playwright/test").Page, username: string, password: string) {
+      await destination.goto("/login");
+      await destination.getByLabel("Имя пользователя или Email").fill(username);
+      await destination.getByLabel("Пароль", { exact: true }).fill(password);
+      await destination.getByRole("button", { name: "Войти", exact: true }).click();
+    }
+    const old = await browser.newContext({ baseURL: origin });
+    const replacement = await browser.newContext({ baseURL: origin });
+    const negative = await browser.newContext({ baseURL: origin });
+    try {
+      const oldPage = await old.newPage();
+      await loginUi(oldPage, target, original);
+      await acceptDocumentsAfterLogin(oldPage);
+      const oldMe = await old.request.get("/api/v1/auth/me");
+      expect(oldMe.status()).toBe(200);
+      const targetId = (await oldMe.json()).id;
+      expect(typeof targetId).toBe("string");
+      await loginUi(page, "compose_admin", administrator);
+      await acceptDocumentsAfterLogin(page);
+      await page.goto("/admin/users");
+      await page.getByLabel("Поиск пользователей").fill(target);
+      await page.getByRole("button", { name: `Действия: ${target}` }).click();
+      await page.getByRole("menuitem", { name: "Сбросить временный пароль" }).click();
+      const dialog = page.getByRole("dialog", { name: "Сброс временного пароля" });
+      await expect(dialog.getByText(`${target}@example.test`, { exact: false })).toBeVisible();
+      const patchPath = `/api/v1/admin/users/${targetId}`;
+      const reset = async (value: string, status: number) => {
+        await dialog.getByLabel("Новый временный пароль").fill(value);
+        await dialog.getByLabel("Повторите пароль").fill(value);
+        const challenged = page.waitForResponse(r => r.url().endsWith(patchPath) && r.request().method() === "PATCH" && r.status() === 401);
+        const completed = page.waitForResponse(r => r.url().endsWith(patchPath) && r.request().method() === "PATCH" && r.status() === status);
+        await dialog.getByRole("button", { name: "Сбросить пароль" }).click();
+        await challenged;
+        await confirmSensitiveAction(page, administrator);
+        const receipt = await completed;
+        expect(receipt.request().postDataJSON()).toEqual({ new_password: value });
+        expect(receipt.request().headers()["x-reauthentication"]).toBeTruthy();
+        return receipt;
+      };
+      const weak = "123456789012345"; // pragma: allowlist secret -- blocked fixture
+      await reset(weak, 422);
+      await expect(dialog.getByText(/Пароль не соответствует требованиям безопасности/)).toBeVisible();
+      await expect(dialog.getByLabel("Новый временный пароль")).toHaveValue("");
+      await expect(dialog.getByLabel("Повторите пароль")).toHaveValue("");
+      expect((await old.request.get("/api/v1/auth/me")).status()).toBe(200);
+      const receipt = await reset(temporary, 200);
+      expect((await receipt.json()).id).toBe(targetId);
+      await expect(dialog).toBeHidden();
+      expect((await old.request.get("/api/v1/auth/me")).status()).toBe(401);
+      const denied = async (password: string) => {
+        expect((await negative.request.post("/api/v1/auth/login", { data: { username: target, password } })).status()).toBe(401);
+        expect((await negative.request.get("/api/v1/auth/me")).status()).toBe(401);
+      };
+      await denied(original);
+      const newPage = await replacement.newPage();
+      await loginUi(newPage, target, temporary);
+      await expect(newPage.getByRole("heading", { name: "Смените временный пароль" })).toBeVisible();
+      expect((await (await replacement.request.get("/api/v1/auth/me")).json()).session_purpose).toBe("password_change");
+      expect((await replacement.request.get("/api/v1/auth/sessions")).status()).toBe(401);
+      await denied(temporary);
+      await newPage.getByLabel("Временный пароль", { exact: true }).fill(temporary);
+      await newPage.getByLabel("Новый пароль", { exact: true }).fill(permanent);
+      await newPage.getByLabel("Повторите новый пароль").fill(permanent);
+      const changed = newPage.waitForResponse(r => r.url().endsWith("/api/v1/auth/change-password") && r.status() === 200);
+      await newPage.getByRole("button", { name: "Сменить пароль" }).click();
+      await confirmSensitiveAction(newPage, temporary);
+      expect((await (await changed).json()).requires_login).toBe(true);
+      await expect(newPage.getByRole("heading", { name: "Вход в ALXPRGS" })).toBeVisible();
+      expect((await replacement.request.get("/api/v1/auth/me")).status()).toBe(401);
+      await loginUi(newPage, target, permanent);
+      await acceptDocumentsAfterLogin(newPage);
+      const full = await replacement.request.get("/api/v1/auth/me");
+      expect(full.status()).toBe(200);
+      expect((await full.json()).session_purpose).toBe("full");
+      await expect(newPage.getByRole("link", { name: "Администрирование" })).toHaveCount(0);
+    } finally {
+      await old.close();
+      await replacement.close();
+      await negative.close();
+    }
+  });
+});

@@ -199,14 +199,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         {verificationRequested && (
           <Alert tone="info">
             Если указанный адрес зарегистрирован и требует подтверждения,
-            проверьте почту и откройте ссылку из письма.
+            проверьте почту и откройте ссылку из письма. Если писем несколько, используйте
+            ссылку из последнего.
           </Alert>
         )}
         <form onSubmit={requestEmailVerification} className="space-y-5">
           <Field id="loginpage-verification-email" label="Email адрес">
             <Input
               id="loginpage-verification-email"
-              type="email"
+              type="text"
+              inputMode="email"
               name="email"
               autoComplete="email"
               required

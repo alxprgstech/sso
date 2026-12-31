@@ -3968,3 +3968,8 @@ CodeScene на `5cf9c68`: check success, 3/3 gates passed, аннотаций н
 ## 2026-12-31T02:59:25Z — SSO-EMAIL-RECOVERY-01, локальная готовность
 
 Сонька: текущий main c625341893442946d006617ea335ecf9e9fc8e61. Исправлены LoginPage, anonymous transport ApiClient и AdminPage/TemporaryPasswordDialog с 13 новыми компонентными проверками. Реальные Node 24.24.0, npm 11.21.3, lock: unit 21, components 118, typecheck и typecheck:tests, lint и production build PASS. Независимое ревью без блокеров; Chromium wrapper не содержит бинарник, загрузка pinned браузера не прошла, visual gate NOT RUN. API/схема не изменены; реальный пароль и данные не включены, hosted CI и deployment не запускались на момент локальной проверки.
+
+
+## 2026-12-31T03:21:00Z — SSO-EMAIL-RECOVERY-01, чистое независимое ревью
+
+Сонька: CI #217 PASS, CodeScene сложное условие ApiClient исправлено без изменения контракта; CI #218 и CodeScene 3/3 PASS на HEAD 26f7e018. Новый независимый агент без предыдущего контекста выявил P2 несовместимость HTML email с Unicode, P3 неинформативную ошибку политики пароля (422) и P3 отсутствие подсказки об аннулировании старой ссылки. Исправлены все три, без расширения API/RBAC. Локально 125 component PASS, typecheck, typecheck:tests, lint и build PASS; два новых E2E в штатном default-off Playwright harness: нейтральность Unicode/verified и реальный цикл слабый пароль → отказ → reset/reauth → отзыв сессии → одноразовый временный → обязательная смена → вход. Typecheck и сбор тестов PASS, их фактическое исполнение ожидается в CI. Синтетическая база и локальная почта; производственные данные, реальные письма, merge и deploy не затронуты.

@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { AdminPage } from "./AdminPage";
+import { ApiError } from "../api/client";
 import type { AdminUser } from "../types/api";
 
 const mocks = vi.hoisted(() => ({
@@ -18,7 +19,10 @@ const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
   confirm: vi.fn(),
 }));
-vi.mock("../api/client", () => ({ api: mocks }));
+vi.mock("../api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client")>()),
+  api: mocks,
+}));
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ user: { id: "owner" }, capabilities: null }),
 }));
@@ -183,6 +187,32 @@ it("prevents duplicate submission and clears credentials after a refused request
   expect(mocks.updateAdminUser).toHaveBeenCalledTimes(1);
   reject(new Error(password));
   await screen.findByText(/Не удалось подтвердить сброс пароля/);
+  expect(screen.queryByText(password)).toBeNull();
+  expect(
+    (screen.getByLabelText("Новый временный пароль") as HTMLInputElement).value,
+  ).toBe("");
+  expect(
+    (screen.getByLabelText("Повторите пароль") as HTMLInputElement).value,
+  ).toBe("");
+  expect(mocks.notify).not.toHaveBeenCalled();
+});
+
+
+it("explains a password-policy refusal without exposing the request or claiming success", async () => {
+  mocks.updateAdminUser.mockRejectedValueOnce(
+    new ApiError({
+      message: password,
+      status: 422,
+      code: "invalid_request",
+      route: "/api/v1/admin/users/:id",
+    }),
+  );
+  await open();
+  enter(password, password);
+  submit();
+  await screen.findByText(
+    "Пароль не соответствует требованиям безопасности. Выберите другой пароль.",
+  );
   expect(screen.queryByText(password)).toBeNull();
   expect(
     (screen.getByLabelText("Новый временный пароль") as HTMLInputElement).value,
