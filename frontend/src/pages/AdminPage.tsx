@@ -19,6 +19,12 @@ import {
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import type { AdminClient, AdminUser, AuditEventItem } from "../types/api";
 import { useAdminController } from "../features/admin/useAdminController";
+import { useAuth } from "../context/AuthContext";
+import { useFeedback } from "../components/ui/Feedback";
+import {
+  TemporaryPasswordDialog,
+  canResetTemporaryPassword,
+} from "../features/admin/TemporaryPasswordDialog";
 export const AdminPage: React.FC = () => {
   const { section } = useParams();
   const {
@@ -102,6 +108,18 @@ export const AdminPage: React.FC = () => {
     handleDeleteClient,
     handleUpdateRegistrationMode,
   } = useAdminController(section);
+  const { user: currentUser } = useAuth();
+  const { notify } = useFeedback();
+  const [resetTargetId, setResetTargetId] = React.useState<string | null>(null);
+  React.useEffect(() => setResetTargetId(null), [activeTab]);
+  const resetTarget =
+    activeTab === "users" && resetTargetId
+      ? users.find(
+          (u) =>
+            u.id === resetTargetId &&
+            canResetTemporaryPassword(u, currentUser?.id),
+        )
+      : undefined;
   const removedRedirectUris = editingClient
     ? editingClient.redirect_uris.filter(
         (uri) =>
@@ -365,6 +383,16 @@ export const AdminPage: React.FC = () => {
                               danger: true,
                               run: () => void handleRevokeUserSessions(u.id),
                             },
+                            ...(canResetTemporaryPassword(u, currentUser?.id)
+                              ? [
+                                  {
+                                    label: "Сбросить временный пароль",
+                                    danger: true,
+                                    disabled: mutationBusy,
+                                    run: () => setResetTargetId(u.id),
+                                  },
+                                ]
+                              : []),
                           ]}
                         />
                       ),
@@ -808,8 +836,8 @@ export const AdminPage: React.FC = () => {
                   <p className="text-xs text-secondary">
                     После нажатия «Применить режим регистрации» сервер запросит
                     текущий пароль и второй фактор один раз. Это одноразовое
-                    подтверждение привязано к новой настройке (REG-02); пароль не
-                    нужно вводить повторно в этой форме.
+                    подтверждение привязано к новой настройке (REG-02); пароль
+                    не нужно вводить повторно в этой форме.
                   </p>
                 </div>
 
@@ -864,6 +892,19 @@ export const AdminPage: React.FC = () => {
               </Button>
             </AccessibleDialog>
           </div>
+        )}
+
+        {resetTarget && (
+          <TemporaryPasswordDialog
+            key={resetTarget.id}
+            target={resetTarget}
+            onClose={() => setResetTargetId(null)}
+            onSuccess={() => {
+              setResetTargetId(null);
+              notify("Временный пароль установлен. Прежние сессии отозваны.");
+              void loadUsers();
+            }}
+          />
         )}
 
         {/* Модальное окно создания пользователя */}

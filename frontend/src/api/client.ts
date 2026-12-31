@@ -69,6 +69,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object";
 }
 
+// Anonymous verification accepts only the neutral server response contract.
+function isEmailVerificationResponse(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.status !== "ok") return false;
+  return typeof value.message === "string";
+}
+
 function isFutureTimestamp(value: unknown): value is number {
   if (typeof value !== "number") return false;
   if (!Number.isFinite(value)) return false;
@@ -698,6 +705,30 @@ class ApiClient {
   }
 
   // --- Email Verification API (SEC-FLAG-07) ---
+  // The login-page verification request must never enter the authenticated
+  // email-change flow, even if a stale session or CSRF token is present.
+  async requestAnonymousEmailVerification(email: string): Promise<void> {
+    const endpoint = "/api/v1/mfa/email/request";
+    const response = await fetch(endpoint, {
+      method: "POST",
+      credentials: "omit",
+      mode: "same-origin",
+      redirect: "error",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    if (!response.ok) throw new ApiError(await parseApiError(endpoint, response));
+    const payload: unknown = await response.json().catch(() => null);
+    if (!isEmailVerificationResponse(payload)) {
+      throw new ApiError({
+        message: "Некорректный ответ сервера",
+        status: response.status,
+        code: "invalid_response",
+        route: canonicalRoute(endpoint),
+      });
+    }
+  }
+
   async requestEmailVerification(email?: string): Promise<{ status: string; message: string }> {
     return this.request<{ status: string; message: string }>("/api/v1/mfa/email/request", {
       method: "POST",

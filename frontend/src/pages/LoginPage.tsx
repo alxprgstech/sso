@@ -33,6 +33,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(
+    null,
+  );
+  const [verificationRequested, setVerificationRequested] = useState(false);
 
   // MFA состояние (если включен второй фактор)
   const [mfaStep, setMfaStep] = useState(false);
@@ -45,6 +49,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const rawReturnTo =
     urlParams.get("return_to") || urlParams.get("redirect_uri");
   const returnTo = sanitizeReturnTo(rawReturnTo);
+
+  const openEmailVerification = () => {
+    setPassword("");
+    setError(null);
+    setVerificationRequested(false);
+    setVerificationEmail(username.trim().includes("@") ? username.trim() : "");
+  };
+
+  const requestEmailVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verificationEmail?.trim() || loading) return;
+    setLoading(true);
+    setError(null);
+    setVerificationRequested(false);
+    try {
+      await api.requestAnonymousEmailVerification(verificationEmail.trim());
+      // Anonymous requests intentionally do not reveal account existence or delivery.
+      setVerificationRequested(true);
+    } catch (err: unknown) {
+      setError(
+        errorMessage(err, "Не удалось выполнить запрос. Повторите позже."),
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +97,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         }
       }
     } catch (err: unknown) {
-      setError(errorMessage(err, "Ошибка аутентификации"));
+      if (
+        typeof err === "object" &&
+        err !== null &&
+        "code" in err &&
+        err.code === "email_verification_required"
+      ) {
+        openEmailVerification();
+      } else {
+        setError(errorMessage(err, "Ошибка аутентификации"));
+      }
     } finally {
       setLoading(false);
     }
@@ -148,6 +187,69 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
   };
 
+  if (verificationEmail !== null) {
+    return (
+      <AuthSurface
+        title="Подтверждение адреса электронной почты"
+        description="Запросите письмо для подтверждения адреса существующей учётной записи."
+        step="email-verification"
+      >
+        <RelyingPartyContext returnTo={returnTo} />
+        {error && <Alert>{error}</Alert>}
+        {verificationRequested && (
+          <Alert tone="info">
+            Если указанный адрес зарегистрирован и требует подтверждения,
+            проверьте почту и откройте ссылку из письма. Если писем несколько, используйте
+            ссылку из последнего.
+          </Alert>
+        )}
+        <form onSubmit={requestEmailVerification} className="space-y-5">
+          <Field id="loginpage-verification-email" label="Email адрес">
+            <Input
+              id="loginpage-verification-email"
+              type="text"
+              inputMode="email"
+              name="email"
+              autoComplete="email"
+              required
+              maxLength={255}
+              value={verificationEmail}
+              onChange={(e) => {
+                setVerificationEmail(e.target.value);
+                setVerificationRequested(false);
+                setError(null);
+              }}
+              disabled={loading}
+            />
+          </Field>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={loading}
+            className="w-full"
+          >
+            Запросить письмо
+          </Button>
+          <p className="text-xs text-secondary">
+            После подтверждения снова войдите в систему. Если срок временного
+            пароля истёк, обратитесь к администратору.
+          </p>
+          <Button
+            className="w-full"
+            disabled={loading}
+            onClick={() => {
+              setVerificationEmail(null);
+              setVerificationRequested(false);
+              setError(null);
+            }}
+          >
+            Назад ко входу
+          </Button>
+        </form>
+      </AuthSurface>
+    );
+  }
+
   return (
     <AuthSurface
       title={mfaStep ? "Подтвердите вход" : "Вход в ALXPRGS"}
@@ -225,6 +327,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <ArrowRight size={18} aria-hidden="true" />
             </Button>
           </form>
+          <Button
+            className="w-full mt-3"
+            variant="ghost"
+            disabled={loading}
+            onClick={openEmailVerification}
+          >
+            Подтвердить адрес электронной почты
+          </Button>
           {capabilities?.registration_mode === "open" &&
             onNavigateToRegister && (
               <p className="mt-6 text-sm text-secondary">
