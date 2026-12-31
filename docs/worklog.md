@@ -3973,3 +3973,10 @@ CodeScene на `5cf9c68`: check success, 3/3 gates passed, аннотаций н
 ## 2026-12-31T03:21:00Z — SSO-EMAIL-RECOVERY-01, чистое независимое ревью
 
 Сонька: CI #217 PASS, CodeScene сложное условие ApiClient исправлено без изменения контракта; CI #218 и CodeScene 3/3 PASS на HEAD 26f7e018. Новый независимый агент без предыдущего контекста выявил P2 несовместимость HTML email с Unicode, P3 неинформативную ошибку политики пароля (422) и P3 отсутствие подсказки об аннулировании старой ссылки. Исправлены все три, без расширения API/RBAC. Локально 125 component PASS, typecheck, typecheck:tests, lint и build PASS; два новых E2E в штатном default-off Playwright harness: нейтральность Unicode/verified и реальный цикл слабый пароль → отказ → reset/reauth → отзыв сессии → одноразовый временный → обязательная смена → вход. Typecheck и сбор тестов PASS, их фактическое исполнение ожидается в CI. Синтетическая база и локальная почта; производственные данные, реальные письма, merge и deploy не затронуты.
+
+
+---
+
+### CTL-RUNTIME-SETTINGS-01 (2026-12-31T06:43:00Z, Сонька)
+- Начало 2026-12-31T06:35:00Z; `backend/app/validate_settings.py` и отдельные subprocess regression tests: 7/7 PASS на Python 3.13.5 с точными hashed Settings/crypto зависимостями и изолированным fixture package, только синтетические данные.
+- [Доказательства и ограничения](tasks/ctl-runtime-settings-validation.md). Независимое ревью и CTL integration ещё нужны; branch-only, PR не открыт (автоматический hosted CI на pull_request main), no merge/release/production.
