@@ -3958,3 +3958,13 @@ CodeScene на `5cf9c68`: check success, 3/3 gates passed, аннотаций н
 ## 2026-12-28T03:34:00+03:00 — SSO-AUDIT-BACKLOG-02
 
 Сонька: повторный аудит 25 Issues и перенос уникальных изменений #73 на #74. Проверены ранее открытые #44/#72: исправления Vite/ESLint/filelock/parse5 уже присутствуют, их старые operator pins не переносятся поверх актуальной работы. Исправлены discovery/UserInfo SDK и безопасная миграция email 0017, добавлено migration evidence как доказательство source bytes, не разрешение auto-DDL. Полный PostgreSQL 16.16 локальный pytest 1083 PASS, 16 platform skips, 5 email_external deselected, 28 subtests; повторный publisher test PASS; полная матрица SDK 6 сочетаний × 28 signed/16 HTTP; 2/2 реальная интеграция MP + SSO на двух синтетических БД; frontend 121 tests, 8 Chromium, локальные Nginx/TLS 24 проверки legal + 6 maintenance. Новая поставка CTL не вендорится до доверенной публикации, реальные SES/Testmail, Docker, подпись, внешняя SSO/ALX-3 приёмка и Terms остаются отдельными.
+
+
+## 2026-12-31T02:45:35Z — SSO-EMAIL-RECOVERY-01, начало
+
+Сонька: административно созданный неподтверждённый пользователь не может войти; публичный API подтверждения уже существует. Добавляем явный отдельный анонимный сценарий в LoginPage; без изменений backend, миграций, production.
+
+
+## 2026-12-31T02:59:25Z — SSO-EMAIL-RECOVERY-01, локальная готовность
+
+Сонька: текущий main c625341893442946d006617ea335ecf9e9fc8e61. Исправлены LoginPage, anonymous transport ApiClient и AdminPage/TemporaryPasswordDialog с 13 новыми компонентными проверками. Реальные Node 24.24.0, npm 11.21.3, lock: unit 21, components 118, typecheck и typecheck:tests, lint и production build PASS. Независимое ревью без блокеров; Chromium wrapper не содержит бинарник, загрузка pinned браузера не прошла, visual gate NOT RUN. API/схема не изменены; реальный пароль и данные не включены, hosted CI и deployment не запускались на момент локальной проверки.
