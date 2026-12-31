@@ -32,6 +32,7 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation /wheels/*.whl \
     && rm -rf /wheels
 COPY backend/alembic /app/alembic
 COPY backend/alembic.ini /app/alembic.ini
+LABEL tech.alxprgs.runtime-settings-validation="alxprgs.runtime-settings-validation/v1"
 USER 10001:10001
 
 EXPOSE 8000
