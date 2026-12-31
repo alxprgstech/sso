@@ -76,11 +76,15 @@ it("retains the authenticated account email request", async () => {
   expect(options.body).toBe(JSON.stringify({ email: null }));
 });
 
-it("rejects malformed or non-neutral response bodies", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(JSON.stringify({ status: "incorrect" }))),
-  );
+it.each([
+  "null",
+  "[]",
+  "not JSON",
+  JSON.stringify({ status: "incorrect", message: "neutral" }),
+  JSON.stringify({ status: "ok" }),
+  JSON.stringify({ status: "ok", message: 123 }),
+])("rejects a malformed or non-neutral response: %s", async (body) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
   await expect(
     api.requestAnonymousEmailVerification("viewer@example.test"),
   ).rejects.toMatchObject({

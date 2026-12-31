@@ -69,6 +69,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object";
 }
 
+// Anonymous verification accepts only the neutral server response contract.
+function isEmailVerificationResponse(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.status !== "ok") return false;
+  return typeof value.message === "string";
+}
+
 function isFutureTimestamp(value: unknown): value is number {
   if (typeof value !== "number") return false;
   if (!Number.isFinite(value)) return false;
@@ -712,7 +719,7 @@ class ApiClient {
     });
     if (!response.ok) throw new ApiError(await parseApiError(endpoint, response));
     const payload: unknown = await response.json().catch(() => null);
-    if (!isRecord(payload) || payload.status !== "ok" || typeof payload.message !== "string") {
+    if (!isEmailVerificationResponse(payload)) {
       throw new ApiError({
         message: "Некорректный ответ сервера",
         status: response.status,
