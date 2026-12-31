@@ -118,3 +118,7 @@ TEST_DATABASE_URL, TESTMAIL_* и DEMO_* относятся к тестам/пр�
 [Запуск и роли](operations.md), [миграция](migration.md), [email-тесты](testing/email.md), [SDK](sdk.md), [Sentry](observability.md).
 
 Все *_SECONDS задаются в секундах. Production bounds: code≤60, access≤300, refresh≤604800, family≤2592000, session idle≤43200/absolute≤604800, MFA-step≤300; значения положительные, idle≤absolute. SENTRY_ENVIRONMENT при отсутствии override выводится из ENVIRONMENT; Compose/.env.example задают local, production/staging выбираются явно. HOST/PORT — Settings, фактический bind Uvicorn определяется его CLI/Docker CMD.
+
+## Изолированная проверка кандидата CTL до DDL
+
+`python -I -B -m app.validate_settings` проверяет production Settings только внутри точного доверенного candidate backend image с доказанной runtime env/CWD/UID/GID и без сети. Не запускает приложение/БД или рассылки; не считывает ambient dotenv/secrets-dir; при наличии `.env` или неоднозначных casefold duplicate env names отказывает. Producer capability/label, exact receipt, ограничения и доказательства: [CTL-RUNTIME-SETTINGS-01](tasks/ctl-runtime-settings-validation.md). Не заменяет runtime readiness и отдельные проверки schema/roles/SSO/почтовой политики.

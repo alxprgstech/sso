@@ -2,7 +2,7 @@
 
 ## Точка продолжения
 
-- CTL-RUNTIME-SETTINGS-01: 7/7 изолированных native Python subprocess тестов PASS с точными config/key_material и pinned hashed dependencies. [Матрица](tasks/ctl-runtime-settings-validation.md). Branch-only; PR не открыт во избежание CI; точный candidate Docker/runtime environment/mount proof и CTL consumer остаются. Не deploy/merge.
+- CTL-RUNTIME-SETTINGS-01: producer contract v1 и Dockerfile label, защита от ambient `.env`/secrets-dir и casefold duplicate env names. Реальный backend wheel (синтетическая build identity), 14/14 изолированных native Python subprocess тестов, targeted Ruff/format/mypy PASS. [Матрица](tasks/ctl-runtime-settings-validation.md). Branch-only; exact candidate Docker/runtime environment/mount proof и CTL consumer остаются. Не deploy/merge.
 
 - SSO-EMAIL-RECOVERY-01 — локально проверены два отсутствовавших UI-сценария: запрос письма подтверждения существующего адреса со страницы входа без credentials/CSRF/reauth, сброс временного пароля активного обычного пользователя в AdminPage через существующий защищённый API. 21 unit и 125 component PASS, typecheck/lint/build PASS. Независимое ревью с чистым контекстом: P2 Unicode-адрес, P3 сообщение о политике пароля, P3 подсказка о последнем письме исправлены. CI #218 и CodeScene прошли на предыдущем HEAD 26f7e018; два новых Playwright E2E собраны и обнаружены штатным harness, фактическое выполнение финального кандидата ожидается. Backend и схема 0017 без изменений; production не изменён.
 

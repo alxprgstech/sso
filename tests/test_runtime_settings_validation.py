@@ -88,24 +88,44 @@ class RuntimeSettingsValidationTest(unittest.TestCase):
                     "-B",
                     "-c",
                     """
-import os, runpy, sys
+import os, sys
+
+violations = []
 
 def guard(event, args):
-    if event.startswith("socket.") or event.startswith("subprocess."):
-        raise AssertionError("Unexpected network or subprocess")
+    forbidden = (
+        event.startswith("socket.") or event.startswith("subprocess.")
+        or event in (
+            "os.system", "os.exec", "os.fork", "os.posix_spawn", "os.mkdir",
+            "os.remove", "os.rmdir", "os.rename", "os.chmod", "os.chown",
+            "os.link", "os.symlink", "os.truncate", "os.utime", "os.putenv",
+            "os.unsetenv", "os.chdir",
+        )
+    )
     if event == "import" and str(args[0]).startswith(
         ("app.main", "app.database", "app.services", "sqlalchemy", "psycopg", "asyncpg")
     ):
-        raise AssertionError("Unexpected runtime import")
+        forbidden = True
     if event == "open" and len(args) == 3:
         path, _, flags = args
-        if isinstance(flags, int) and flags & (
-            os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
-        ) and path != os.devnull:
-            raise AssertionError("Unexpected write")
+        forbidden = forbidden or (
+            isinstance(flags, int)
+            and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
+            and path != os.devnull
+        )
+    if forbidden:
+        violations.append(event)
+        raise AssertionError("Unexpected Settings side effect")
 
 sys.addaudithook(guard)
-runpy.run_module("app.validate_settings", run_name="__main__", alter_sys=True)
+from app.validate_settings import main
+
+rc = main()
+assert not violations
+assert {name for name in sys.modules if name.startswith("app.")} == {
+    "app.config", "app.core", "app.core.key_material", "app.validate_settings"
+}
+raise SystemExit(rc)
 """,
                 ]
             result = subprocess.run(
