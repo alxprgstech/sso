@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { acceptDocumentsAfterLogin } from "./helpers/legal";
 import { confirmSensitiveAction } from "./helpers/reauthentication";
@@ -92,4 +94,79 @@ test("Real TOTP enrollment, factor reauthentication, recovery replay and passwor
   await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
   await expect(page.getByText("Личный кабинет", { exact: true })).toBeVisible();
   expect((await page.request.get("/api/v1/auth/me")).status()).toBe(200);
+});
+
+test("Forced password with real configured MFA, cancel/retry, spent TOTP and fresh login", async ({ page }) => {
+  test.setTimeout(120000);
+  const origin = new URL(process.env.PLAYWRIGHT_BASE_URL || "http://localhost:5173");
+  if (!["localhost", "127.0.0.1"].includes(origin.hostname) || origin.protocol !== "http:") {
+    throw new Error("Forced password fixture requires isolated loopback");
+  }
+  const python = process.env.PYTHON_BIN;
+  if (!python || !process.env.TEST_DATABASE_URL || process.env.REQUIRE_ADMIN_MFA !== "true") {
+    throw new Error("Guarded default-on test fixture is required");
+  }
+  const username = `force_pw_e2e_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const seed = fileURLToPath(new URL("../../scripts/prepare_e2e_data.py", import.meta.url));
+  execFileSync(python, [seed, "--forced-password-user", username], { env: process.env, stdio: "inherit" });
+  const temporary = "ForcedMfaSyntheticTemp2026!"; // pragma: allowlist secret
+  const permanent = "ForcedMfaSyntheticPermanent2026!"; // pragma: allowlist secret
+  const secret = "JBSWY3DPEHPK3PXP"; // pragma: allowlist secret -- synthetic fixture
+  const recover = (label: string) => createHash("sha256").update(`${username}:${label}`).digest("hex").slice(0, 32).toUpperCase().match(/.{8}/g)!.join("-");
+  const login = async (value: string, second: string) => {
+    await page.goto("/login");
+    await page.getByLabel("Имя пользователя или Email").fill(username);
+    await page.getByLabel("Пароль", { exact: true }).fill(value);
+    await page.getByRole("button", { name: "Войти", exact: true }).click();
+    await page.getByLabel("Одноразовый код или код восстановления").fill(second);
+    await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  };
+
+  // Use a real code for login, then exercise the same-step refusal during
+  // reauthentication. Advance only by waiting for the next RFC6238 window.
+  const loginCode = otp(secret);
+  await login(temporary, loginCode);
+  await expect(page.getByRole("heading", { name: "Смените временный пароль" })).toBeVisible();
+  expect((await (await page.request.get("/api/v1/auth/me")).json()).session_purpose).toBe("password_change");
+
+  const submit = async () => {
+    await expect(page.getByLabel("Временный пароль")).toHaveValue("");
+    await page.getByLabel("Временный пароль").fill(temporary);
+    await page.getByLabel("Новый пароль", { exact: true }).fill(permanent);
+    await page.getByLabel("Повторите новый пароль").fill(permanent);
+    const started = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/reauthentication") && r.request().method() === "POST");
+    await page.getByRole("button", { name: "Сменить пароль" }).click();
+    const receipt = await started;
+    expect(receipt.status()).toBe(200);
+    expect((await receipt.json()).factor_required).toBe(true);
+    await expect(page.getByLabel("Код подтверждения")).toBeVisible();
+    await expect(page.getByLabel("Временный пароль")).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Подтверждение чувствительной операции" })).toHaveCount(0);
+  };
+  await submit();
+  await page.getByRole("button", { name: "Отмена", exact: true }).click();
+  await expect(page.getByLabel("Временный пароль")).toBeFocused();
+  await expect(page.getByLabel("Новый пароль", { exact: true })).toHaveValue("");
+  expect((await (await page.request.get("/api/v1/auth/me")).json()).session_purpose).toBe("password_change");
+  await submit();
+
+  await page.getByLabel("Код подтверждения").fill(loginCode);
+  await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  await expect(page.getByText(/Этот код уже был использован/)).toBeVisible();
+  await expect(page.getByLabel("Код подтверждения")).toHaveValue("");
+  await expect(page.getByLabel("Временный пароль")).toHaveCount(0);
+  await nextTotpWindow();
+  await page.getByLabel("Код подтверждения").fill(otp(secret));
+  await expect(page.getByRole("button", { name: "Подтвердить", exact: true })).toBeEnabled();
+  const changed = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/change-password") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  const receipt = await changed;
+  expect(receipt.status()).toBe(200);
+  expect((await receipt.json()).requires_login).toBe(true);
+  expect(receipt.request().headers()["x-reauthentication"]).toBeTruthy();
+  await expect(page.getByRole("heading", { name: "Вход в ALXPRGS" })).toBeVisible();
+  expect((await page.request.get("/api/v1/auth/me")).status()).toBe(401);
+  await login(permanent, recover("fresh-login"));
+  await acceptDocumentsAfterLogin(page);
+  expect((await (await page.request.get("/api/v1/auth/me")).json()).session_purpose).toBe("full");
 });

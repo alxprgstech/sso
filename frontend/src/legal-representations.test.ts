@@ -52,6 +52,10 @@ test("legal preview middleware delegates SPA, preserves exact JSON/HEAD/304 and 
     const html=await fetch(base+"/terms",{headers:{Accept:"text/html"}});
     assert.equal(await html.text(),"spa:text/html");assert.equal(html.headers.get("Vary"),"Accept");
     assert.equal(seen.length,0);
+    const maxAccept="text/html,"+"x".repeat(8182);
+    const maxHtml=await fetch(base+"/terms",{headers:{Accept:maxAccept}});
+    assert.equal(await maxHtml.text(),"spa:"+maxAccept);
+    assert.equal(seen.length,0);
     const post=await fetch(base+"/privacy",{method:"POST",body:"no-forward",headers:{Accept:"application/json"}});
     await post.text();assert.equal(seen.length,0);
     const headers={Accept:"application/json",Cookie:"synthetic=secret",Authorization:"Bearer synthetic"};
@@ -60,6 +64,9 @@ test("legal preview middleware delegates SPA, preserves exact JSON/HEAD/304 and 
     assert.equal(json.headers.get("X-Content-Type-Options"),"nosniff");
     assert.equal(json.headers.get("Set-Cookie"),null);
     assert.deepEqual(seen[0],{url:"/privacy?format=json",method:"GET",cookie:undefined,authorization:undefined,etag:undefined,accept:"application/json"});
+    const oversized=await fetch(base+"/privacy",{headers:{Accept:maxAccept+"x"}});
+    assert.deepEqual(await oversized.json(),{ok:true});
+    assert.equal(seen[seen.length - 1]?.accept,maxAccept+"x");
     const head=await fetch(base+"/cookies?format=json",{method:"HEAD",headers});
     assert.equal(head.headers.get("Content-Length"),"11");assert.equal(await head.text(),"");
     const cached=await fetch(base+"/data-consent",{headers:{...headers,"If-None-Match":'"synthetic"'}});

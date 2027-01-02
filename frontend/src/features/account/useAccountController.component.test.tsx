@@ -22,6 +22,9 @@ const authMock = vi.hoisted(() => ({
   },
   capabilities: { passkey_enabled: true },
   refreshUser: vi.fn().mockResolvedValue(undefined),
+  markPasswordOutcomeUncertain: vi.fn(),
+  checkSessionStatus: vi.fn(),
+  forgetRevokedSession: vi.fn(),
 }));
 
 vi.mock("../../api/client", () => ({ api: apiMock }));
@@ -239,6 +242,7 @@ describe("account assurance and email verification regressions", () => {
     expect(apiMock.changePassword).toHaveBeenCalledWith(
       "CurrentPassword123!",
       "NewPasswordRegression2026!",
+      expect.objectContaining({ signal: expect.any(AbortSignal), confirmFactor: expect.any(Function) }),
     );
     expect(apiMock.clearSessionReadGrant).toHaveBeenCalledTimes(1);
     expect(authMock.refreshUser).toHaveBeenCalledWith({ resetAssuranceFor: "synthetic-user" });
@@ -290,4 +294,54 @@ describe("account assurance and email verification regressions", () => {
     expect(result.current.emailSuccess).toContain("отправлено");
     expect(result.current.emailError).toBeNull();
   });
+});
+
+
+it("clears ordinary account assurance on uncertain final response and blocks retry until explicit status check and fresh operation", async () => {
+  authMock.user.mfa_verified = true;
+  const uncertain = new Error("Не удалось подтвердить результат смены пароля");
+  uncertain.name = "PasswordChangeOutcomeUnknown";
+  apiMock.changePassword.mockRejectedValueOnce(uncertain);
+  const { result } = renderHook(() => useAccountController());
+  const enter = () => {
+    result.current.setCurrentPassword("CurrentPassword123!");
+    result.current.setNewPassword("NewPasswordRegression2026!");
+    result.current.setConfirmPassword("NewPasswordRegression2026!");
+  };
+  act(enter);
+  await act(async () => { await result.current.handleChangePassword(submitEvent()); });
+  expect(apiMock.clearSessionReadGrant).toHaveBeenCalledTimes(1);
+  expect(authMock.markPasswordOutcomeUncertain).toHaveBeenCalledWith("synthetic-user");
+  expect(result.current.sessions).toEqual([]);
+  expect(result.current.passwordSuccess).toBeNull();
+  expect(result.current.passwordOutcomeUnknown).toBe(true);
+  expect(authMock.refreshUser).not.toHaveBeenCalled();
+  expect(authMock.checkSessionStatus).not.toHaveBeenCalled();
+
+  // Neither reopening nor a programmatic stale form submission may send a mutation.
+  act(() => {
+    result.current.closePasswordModal();
+    result.current.setShowPasswordModal(true);
+    result.current.beginFreshPasswordChange();
+    enter();
+  });
+  await act(async () => { await result.current.handleChangePassword(submitEvent()); });
+  expect(apiMock.changePassword).toHaveBeenCalledTimes(1);
+  expect(result.current.passwordOutcomeUnknown).toBe(true);
+
+  authMock.checkSessionStatus.mockResolvedValueOnce("unavailable").mockResolvedValueOnce("active");
+  await act(async () => { await result.current.checkPasswordOutcome(); });
+  expect(result.current.passwordCheck).toBe("unavailable");
+  act(() => result.current.beginFreshPasswordChange());
+  expect(result.current.passwordOutcomeUnknown).toBe(true);
+  await act(async () => { await result.current.checkPasswordOutcome(); });
+  expect(result.current.passwordCheck).toBe("active");
+  expect(result.current.passwordOutcomeUnknown).toBe(true);
+  expect(apiMock.changePassword).toHaveBeenCalledTimes(1);
+  act(() => result.current.beginFreshPasswordChange());
+  expect(result.current.passwordOutcomeUnknown).toBe(false);
+  expect(result.current.currentPassword).toBe("");
+  expect(result.current.newPassword).toBe("");
+  expect(result.current.confirmPassword).toBe("");
+  expect(apiMock.changePassword).toHaveBeenCalledTimes(1);
 });

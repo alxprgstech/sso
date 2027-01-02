@@ -137,8 +137,21 @@ function stepUpHandlers(config: MockConfig): Record<string, ApiHandler> {
     [`POST /api/v1/step-up/requests/${TOKEN}/deny`]: () => ({
       status: 200, json: { status: "denied" },
     }),
-    "POST /api/v1/auth/change-password": () => ({
+    "POST /api/v1/auth/reauthentication": () => ({
       status: 200,
+      json: {
+        authorization: "synthetic-incomplete",
+        factor_required: true,
+        methods: ["totp"],
+        expires_at: new Date(Date.now() + 300000).toISOString(),
+      },
+    }),
+    "POST /api/v1/auth/reauthentication/factor": () => ({
+      status: 200,
+      json: { authorization: "synthetic-complete", factor_required: false },
+    }),
+    "POST /api/v1/auth/change-password": (route) => ({
+      status: route.request().headers()["x-reauthentication"] === "synthetic-complete" ? 200 : 401,
       json: {
         status: "ok",
         requires_login: false,
@@ -385,6 +398,19 @@ test("password change resets assurance and next admin navigation asks for MFA", 
   await shot(page, "05-password-change-modal-desktop-light.png");
 
   await page.getByRole("button", { name: "Сохранить новый пароль" }).click();
+  await expect(dialog.getByLabel("Код подтверждения")).toBeVisible();
+  await expect(dialog.locator('input[type="password"]')).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await shot(page, "05a-password-change-factor-desktop-light.png");
+  await switchTheme(page, "dark");
+  await shot(page, "05b-password-change-factor-desktop-dark.png");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, "05c-password-change-factor-mobile-dark.png");
+  await switchTheme(page, "light");
+  await shot(page, "05d-password-change-factor-mobile-light.png");
+  await dialog.getByLabel("Код подтверждения").fill("123456");
+  await dialog.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.getByText(/подтверждение второго фактора сброшено/)).toBeVisible();
   await expect(page.getByText("подтверждена вторым фактором")).toHaveCount(0);
   await expect(

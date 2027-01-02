@@ -11,11 +11,17 @@ import {
   serializeCreationResponse,
   suggestPasskeyName,
 } from "../../utils/webauthn";
+import { usePasswordChange } from "./usePasswordChange";
+
 export function useAccountController() {
   const { section = "profile" } = useParams();
-  const { user, capabilities, refreshUser } = useAuth();
+  const {
+    user, capabilities, refreshUser, markPasswordOutcomeUncertain,
+    checkSessionStatus, forgetRevokedSession,
+  } = useAuth();
 
   const { confirm, notify } = useFeedback();
+  const passwordOperation = usePasswordChange(`${user?.id ?? ""}:${section}:${capabilities?.passkey_enabled ?? ""}`);
   const [pageError, setPageError] = useState("");
   // Состояние смены пароля
   const [currentPassword, setCurrentPassword] = useState("");
@@ -24,12 +30,16 @@ export function useAccountController() {
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordLoading, setPasswordLoading] = useState(false);
+  const [passwordOutcomeUnknown, setPasswordOutcomeUnknown] = useState(false);
+  const [recoveryStatus, setPasswordCheck] = useState<"unchecked" | "active" | "unavailable">("unchecked");
+  const [passwordChecking, setPasswordChecking] = useState(false);
+  const passwordCheckBusy = useRef(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const passwordTriggerRef = useRef<HTMLButtonElement>(null);
   const currentPasswordRef = useRef<HTMLInputElement>(null);
 
   const closePasswordModal = () => {
-    if (passwordLoading) return;
+    if (!passwordOperation.cancel()) return;
     setShowPasswordModal(false);
     setPasswordError(null);
     setCurrentPassword("");
@@ -37,6 +47,14 @@ export function useAccountController() {
     setConfirmPassword("");
     window.setTimeout(() => passwordTriggerRef.current?.focus(), 0);
   };
+
+  useEffect(() => {
+    if (showPasswordModal) setPasswordError(null);
+  }, [showPasswordModal]);
+  useEffect(() => {
+    setPasswordOutcomeUnknown(false);
+    setPasswordCheck("unchecked");
+  }, [user?.id]);
 
   // Состояние сессий
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -237,6 +255,7 @@ export function useAccountController() {
     setTotpCode("");
     setEmailToken("");
     setShowPasswordModal(false);
+    setPasswordError(null);
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
@@ -244,7 +263,7 @@ export function useAccountController() {
     setPasskeyNoNameConfirmOpen(false);
     setPasskeyName("");
     pendingPasskeyRef.current = null;
-  }, [section, capabilities?.passkey_enabled]);
+  }, [section, capabilities?.passkey_enabled, user?.id]);
 
   const handleStartPasskeyRegistration = async () => {
     if (passkeyBusyRef.current) return;
@@ -382,22 +401,33 @@ export function useAccountController() {
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (passwordOperation.running() || passwordOutcomeUnknown) return;
     setPasswordError(null);
     setPasswordSuccess(null);
 
     if (newPassword !== confirmPassword) {
       setPasswordError("Новые пароли не совпадают");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
       return;
     }
     if (newPassword.length < 15) {
       setPasswordError("Пароль должен содержать минимум 15 символов");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
       return;
     }
 
     setPasswordLoading(true);
     const hadAssurance = Boolean(user?.mfa_verified);
+    const result = passwordOperation.run(currentPassword, newPassword);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
     try {
-      const res = await api.changePassword(currentPassword, newPassword);
+      const res = await result;
       api.clearSessionReadGrant();
       setSessions([]);
       await refreshUser({ resetAssuranceFor: user?.id });
@@ -412,10 +442,50 @@ export function useAccountController() {
       setShowPasswordModal(false);
       window.setTimeout(() => passwordTriggerRef.current?.focus(), 0);
     } catch (err: unknown) {
+      if (err instanceof Error && err.name === "PasswordChangeOutcomeUnknown") {
+        // The server may have committed and revoked assurance/other sessions.
+        // Do not leave a stale privileged UI or cached read grant in place.
+        api.clearSessionReadGrant();
+        setSessions([]);
+        markPasswordOutcomeUncertain(user?.id);
+        setPasswordOutcomeUnknown(true);
+        setPasswordCheck("unchecked");
+      }
       setPasswordError(errorMessage(err, "Ошибка смены пароля"));
     } finally {
       setPasswordLoading(false);
     }
+  };
+
+  const checkPasswordOutcome = async () => {
+    if (!passwordOutcomeUnknown || passwordCheckBusy.current) return;
+    passwordCheckBusy.current = true;
+    setPasswordChecking(true);
+    try {
+      const verdict = await checkSessionStatus();
+      if (verdict === "revoked") {
+        forgetRevokedSession();
+        setShowPasswordModal(false);
+      } else {
+        setPasswordCheck(verdict === "active" ? "active" : "unavailable");
+      }
+    } finally {
+      passwordCheckBusy.current = false;
+      setPasswordChecking(false);
+    }
+  };
+
+  const beginFreshPasswordChange = () => {
+    if (!passwordOutcomeUnknown || recoveryStatus !== "active" || passwordCheckBusy.current) return;
+    // An active ordinary session does not establish whether the change
+    // committed. A deliberate new operation must ask for fresh credentials
+    // and a new action-bound authorization; never replay an old request.
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setPasswordError(null);
+    setPasswordOutcomeUnknown(false);
+    setPasswordCheck("unchecked");
   };
 
   const handleRevokeSession = async (sessionId: string) => {
@@ -457,6 +527,13 @@ export function useAccountController() {
     setPasswordSuccess,
     passwordError,
     passwordLoading,
+    passwordChallenge: passwordOperation.challenge,
+    passwordCancellable: passwordOperation.cancellable,
+    passwordOutcomeUnknown,
+    passwordCheck: recoveryStatus,
+    passwordChecking,
+    checkPasswordOutcome,
+    beginFreshPasswordChange,
     showPasswordModal,
     setShowPasswordModal,
     passwordTriggerRef,

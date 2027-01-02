@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { SessionNotice } from "../components/SessionNotice";
 import type { Capabilities, UserProfile } from "../types/api";
@@ -41,13 +42,17 @@ const admin: UserProfile = {
 };
 
 function Probe() {
-  const { user, sessionError, sessionRetrying, refreshUser, login, logout } =
+  const { user, sessionError, sessionRetrying, refreshUser, login, logout, checkSessionStatus, markPasswordOutcomeUncertain } =
     useAuth();
+  const [verdict, setVerdict] = useState("none");
   return (
     <div>
       <span data-testid="user">{user?.username ?? "anonymous"}</span>
       <span data-testid="error">{sessionError ?? "none"}</span>
       <span data-testid="retrying">{String(sessionRetrying)}</span>
+      <span data-testid="verdict">{verdict}</span>
+      <button type="button" onClick={() => void checkSessionStatus().then(setVerdict)}>Проверить сессию</button>
+      <button type="button" onClick={() => markPasswordOutcomeUncertain(user?.id)}>Неизвестный результат смены пароля</button>
       <button type="button" onClick={() => void refreshUser()}>
         Обновить
       </button>
@@ -215,4 +220,38 @@ describe("AuthContext session resilience", () => {
     );
     expect(screen.getByTestId("error").textContent).toContain("503");
   });
+});
+
+it("reports read-only session status for uncertain password-operation recovery", async () => {
+  apiMock.getMe.mockResolvedValue({ ...admin, session_purpose: "password_change" });
+  renderProvider();
+  await waitFor(() => expect(screen.getByTestId("user").textContent).toBe("admin_test"));
+  apiMock.getMe.mockRejectedValueOnce({ status: 503 });
+  fireEvent.click(screen.getByRole("button", { name: "Проверить сессию" }));
+  await waitFor(() => expect(screen.getByTestId("verdict").textContent).toBe("unavailable"));
+  expect(screen.getByTestId("user").textContent).toBe("admin_test");
+  apiMock.getMe.mockRejectedValueOnce({ status: 401 });
+  fireEvent.click(screen.getByRole("button", { name: "Проверить сессию" }));
+  await waitFor(() => expect(screen.getByTestId("verdict").textContent).toBe("revoked"));
+  expect(screen.getByTestId("user").textContent).toBe("anonymous");
+  expect(apiMock.logout).not.toHaveBeenCalled();
+});
+
+
+it("does not restore pre-mutation assurance after an uncertain password response", async () => {
+  apiMock.getCapabilities.mockResolvedValue({ ...capabilities, admin_mfa_required: true });
+  const assured = { ...admin, mfa_verified: true, admin_mfa_required: false };
+  apiMock.getMe.mockResolvedValue(assured);
+  renderProvider();
+  await waitFor(() => expect(screen.getByTestId("assurance").textContent).toBe("true"));
+  let finish!: (value: UserProfile) => void;
+  apiMock.getMe.mockReturnValueOnce(new Promise<UserProfile>(resolve => { finish = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+  fireEvent.click(screen.getByRole("button", { name: "Неизвестный результат смены пароля" }));
+  expect(screen.getByTestId("assurance").textContent).toBe("false");
+  expect(screen.getByTestId("admin-gate").textContent).toBe("true");
+  await act(async () => finish(assured));
+  expect(screen.getByTestId("assurance").textContent).toBe("false");
+  expect(screen.getByTestId("admin-gate").textContent).toBe("true");
+  expect(apiMock.getMe).toHaveBeenCalledTimes(2);
 });

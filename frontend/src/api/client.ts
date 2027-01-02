@@ -29,6 +29,33 @@ export interface SecurityAuthorization {
   expires_at?: string;
 }
 
+const PASSWORD_CHANGE_ENDPOINT = "/api/v1/auth/change-password";
+interface PasswordChangeResponse {
+  status: string;
+  message: string;
+  requires_login: boolean;
+}
+class PasswordChangeOutcomeUnknown extends Error {
+  readonly name = "PasswordChangeOutcomeUnknown";
+  readonly cause: unknown;
+  constructor(options: { cause: unknown }) {
+    super("Не удалось подтвердить результат смены пароля. Не повторяйте автоматически: проверьте состояние сессии или войдите с новым паролем.");
+    this.cause = options.cause;
+  }
+}
+class PasswordChangeCancelled extends Error {
+  readonly cause: unknown;
+  constructor(options: { cause: unknown }) {
+    super("Операция отменена");
+    this.cause = options.cause;
+  }
+}
+interface PasswordChangeOptions {
+  signal: AbortSignal;
+  confirmFactor: (proof: SecurityAuthorization, signal: AbortSignal) => Promise<SecurityAuthorization>;
+  onCommitStart?: () => void;
+}
+
 export interface ApiErrorInit {
   message: string;
   status: number;
@@ -171,6 +198,8 @@ class ApiClient {
   private sessionReadGrant: StoredSessionGrant | null = null;
   private sessionGeneration = 0;
   private pendingReadProofs = new Map<string, Promise<SecurityAuthorization>>();
+  // Controllers only: never put password or mutation proofs in global state.
+  private passwordChanges = new Set<AbortController>();
   private reauthenticationHandler:
     | ((action: string, digest: string) => Promise<SecurityAuthorization>)
     | null = null;
@@ -183,6 +212,8 @@ class ApiClient {
 
   clearSessionReadGrant() {
     this.sessionGeneration++;
+    for (const operation of this.passwordChanges) operation.abort();
+    this.passwordChanges.clear();
     this.pendingReadProofs.clear();
     this.forgetSessionReadGrant();
   }
@@ -238,12 +269,12 @@ class ApiClient {
     return stored.authorization;
   }
 
-  async startReauthentication(action: string, payload_hash: string, current_password: string): Promise<SecurityAuthorization> {
-    return this.request("/api/v1/auth/reauthentication", { method: "POST", body: JSON.stringify({ action, payload_hash, current_password }) }, false);
+  async startReauthentication(action: string, payload_hash: string, current_password: string, signal?: AbortSignal): Promise<SecurityAuthorization> {
+    return this.request("/api/v1/auth/reauthentication", { method: "POST", body: JSON.stringify({ action, payload_hash, current_password }), signal }, false);
   }
 
-  async confirmReauthentication(authorization: string, method: string, code?: string, credential?: object): Promise<SecurityAuthorization> {
-    return this.request("/api/v1/auth/reauthentication/factor", { method: "POST", body: JSON.stringify({ authorization, method, code, credential }) }, false);
+  async confirmReauthentication(authorization: string, method: string, code?: string, credential?: object, signal?: AbortSignal): Promise<SecurityAuthorization> {
+    return this.request("/api/v1/auth/reauthentication/factor", { method: "POST", body: JSON.stringify({ authorization, method, code, credential }), signal }, false);
   }
 
   setCsrfToken(token: string | null) {
@@ -448,11 +479,84 @@ class ApiClient {
     });
   }
 
-  async changePassword(currentPassword: string, newPassword: string): Promise<{ status: string; message: string; requires_login: boolean }> {
-    return this.request("/api/v1/auth/change-password", {
-      method: "POST",
-      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
-    });
+  private async startPasswordChangeProof(current: string, digest: string, signal: AbortSignal) {
+    try {
+      return await this.startReauthentication(
+        `POST ${PASSWORD_CHANGE_ENDPOINT}`, digest, current, signal,
+      );
+    } catch (caught) {
+      if (signal.aborted) throw new PasswordChangeCancelled({ cause: caught });
+      if (caught instanceof ApiError && caught.code === "reauthentication_required") {
+        throw new ApiError({
+          status: caught.status, code: caught.code, route: caught.route,
+          message: "Текущий пароль не подтверждён или сессия истекла. Повторите смену пароля.",
+        });
+      }
+      throw caught;
+    }
+  }
+
+  private async commitPasswordChange(body: string, authorization: string, signal: AbortSignal) {
+    try {
+      const result = await this.request<PasswordChangeResponse>(PASSWORD_CHANGE_ENDPOINT, {
+        method: "POST", body, headers: { "X-Reauthentication": authorization }, signal,
+      }, false);
+      if (result.status !== "ok" || typeof result.message !== "string" || typeof result.requires_login !== "boolean") {
+        throw new Error("Unexpected password change response");
+      }
+      return result;
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 422 && caught.code === "invalid_request") {
+        throw new ApiError({
+          status: caught.status, code: caught.code, route: caught.route,
+          message: "Пароль не соответствует требованиям безопасности. Выберите другой пароль.",
+        });
+      }
+      if (caught instanceof ApiError && caught.status < 500 &&
+          caught.code !== "invalid_response" && caught.code !== "session_changed") throw caught;
+      throw new PasswordChangeOutcomeUnknown({ cause: caught });
+    }
+  }
+
+  async changePassword(currentPassword: string, newPassword: string, options?: PasswordChangeOptions): Promise<PasswordChangeResponse> {
+    const generation = this.sessionGeneration;
+    const body = JSON.stringify({ current_password: currentPassword, new_password: newPassword });
+    // The same body is hashed and sent exactly once. The entered current
+    // password authenticates the existing server-side reauth operation; it
+    // is not retained by the generic dialog, cookie, or read-grant storage.
+    const operation = new AbortController();
+    const abort = () => operation.abort();
+    options?.signal.addEventListener("abort", abort, { once: true });
+    if (options?.signal.aborted) abort();
+    this.passwordChanges.add(operation);
+    const check = () => {
+      this.assertSameSession(generation, PASSWORD_CHANGE_ENDPOINT);
+      if (operation.signal.aborted) throw new Error("Операция отменена");
+    };
+    try {
+      check();
+      const digest = await requestDigest(body);
+      check();
+      let proof = await this.startPasswordChangeProof(currentPassword, digest, operation.signal);
+      check();
+      if (proof.factor_required) {
+        if (!options) throw new Error("Необходимо подтвердить второй фактор");
+        proof = await options.confirmFactor(proof, operation.signal);
+        check();
+      }
+      if (proof.factor_required !== false || typeof proof.authorization !== "string" || !proof.authorization) {
+        throw new Error("Не получено подтверждение операции");
+      }
+      // The following send may commit even if its response is lost. Disable
+      // cancellation before dispatch; never retry automatically or claim an
+      // unobserved rollback. The server still owns proof expiry and one use.
+      options?.onCommitStart?.();
+      check();
+      return await this.commitPasswordChange(body, proof.authorization, operation.signal);
+    } finally {
+      options?.signal.removeEventListener("abort", abort);
+      this.passwordChanges.delete(operation);
+    }
   }
 
   async getSessions(): Promise<SessionInfo[]> {

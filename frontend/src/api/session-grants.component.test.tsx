@@ -413,10 +413,11 @@ it("keeps the original endpoint, method and body on mutation retry while taking 
     }
     return new Response(JSON.stringify({ status: "ok", message: "done", requires_login: false }));
   }));
-  await expect(api.changePassword("synthetic-old", "synthetic-new")).resolves.toMatchObject({ status: "ok" });
+  const replacement = "synthetic-new";
+  await expect(api.updateAdminUser("synthetic-user", { new_password: replacement })).resolves.toMatchObject({ status: "ok" });
   const original = {
-    endpoint: "/api/v1/auth/change-password", method: "POST",
-    body: JSON.stringify({ current_password: "synthetic-old", new_password: "synthetic-new" }),
+    endpoint: "/api/v1/admin/users/synthetic-user", method: "PATCH",
+    body: JSON.stringify({ new_password: replacement }),
     csrf: "synthetic-original-csrf", grant: null, contentType: "application/json", credentials: "include",
   };
   expect(calls).toEqual([
@@ -424,6 +425,6 @@ it("keeps the original endpoint, method and body on mutation retry while taking 
     { ...original, csrf: "synthetic-rotated-csrf", grant: "synthetic-write-proof" },
   ]);
   const expectedDigest = Buffer.from(await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(original.body))).toString("hex");
-  expect(authorization).toHaveBeenCalledExactlyOnceWith("POST /api/v1/auth/change-password", expectedDigest);
+  expect(authorization).toHaveBeenCalledExactlyOnceWith("PATCH /api/v1/admin/users/synthetic-user", expectedDigest);
   expect(window.sessionStorage.getItem(SESSIONS_READ_GRANT_KEY)).toBeNull();
 });

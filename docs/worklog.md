@@ -3984,3 +3984,13 @@ CodeScene на `5cf9c68`: check success, 3/3 gates passed, аннотаций н
 ### CTL-RUNTIME-SETTINGS-01 — согласованный producer v1 (2026-12-31T11:31:00Z, Сонька)
 
 Продолжение с 11:17Z в существующей ветке `new/runtime-settings-validation`, main SSO неизменен `2547331a`. Согласованы source capability marker и image label с CTL #84; CLI отказывает при ambient dotenv и использует точный Settings source-control API, без изменения обычного runtime. В тестах дополнены file-backed previous key/retirement, строгий receipt, отказ extra argv и .env (файл/каталог/dangling symlink), raw LF receipt, отказ casefold duplicate env после cross-review, audit runtime import/network/write, retained violations и точный allowlist app modules. Реальная сборка exact backend wheel хеш-пинованными зависимостями, 14/14 native subprocess PASS, scoped Ruff/format/mypy PASS. Wheel синтетический; marker+image label declared, actual Docker unavailable, CTL consumer/effective mounts и verified-CI не подтверждены. [Доказательства](tasks/ctl-runtime-settings-validation.md). No PR (автозапуск CI/SDK-contract), main/CD/sign/release/ALX-3 не изменялись. Статус in_progress до интеграции.
+
+
+## 2027-01-02T16:29:00+02:00 — SSO-CTL-UX-MARKDOWN-01, начало
+
+Сонька: точный main `2547331aa3d5c3c9e7689fe1397cdc5decff0e41`, существующая ветка `new/runtime-settings-validation` `200387970aae235076bda17c32cc39893e8c81fb`. Раздельная реализация CTL #27/1.4.7, #77 и #70, один интегрированный кандидат и независимое ревью. Без изменений юридического содержимого и производственной инфраструктуры.
+
+
+## 2027-01-02T16:56:37+02:00 — SSO-CTL-UX-MARKDOWN-01, интегрированный кандидат
+
+Сонька: CTL 1.4.7 signed pin/Settings producer, #77 и #70 сведены без переписывания старой ветки; дефекты независимого ревью исправлены. Полный PostgreSQL 1152 PASS + 28 subtests, 16 platform skips и 5 external-email deselected; enabled/disabled 20/4 PASS. Финальный frontend, 688 TLS, статические/secret/dependency gates, точные SHA и ограничения зафиксированы в [матрице](tasks/sso-ctl-ux-markdown-acceptance.md). Не объявлено подтверждение Docker/Browser/live ALX-3. #76 не изменён. Следующий шаг — один Draft PR и отдельная owner acceptance, без выпуска/merge.

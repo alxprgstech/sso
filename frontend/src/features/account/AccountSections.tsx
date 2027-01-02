@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router";
 import { DataTable } from "../../components/ui/DataTable";
 import { Badge } from "../../components/ui/controls";
@@ -13,6 +13,7 @@ import {
 } from "../../components/ui/controls";
 import { QRCodeSVG } from "qrcode.react";
 import { AccessibleDialog } from "../../components/AccessibleDialog";
+import { PasswordChangeFactor } from "../../components/PasswordChangeFactor";
 import { downloadRecoveryCodesTxt } from "../../utils/recoveryCodes";
 import type { useAccountController } from "./useAccountController";
 
@@ -227,14 +228,23 @@ export function PasswordChangeDialog({
   const {
     passwordError,
     passwordLoading,
+    passwordCancellable,
+    passwordChallenge,
+    passwordOutcomeUnknown,
     currentPasswordRef,
     closePasswordModal,
   } = controller;
+  const recovery = useRef(false);
+  useEffect(() => {
+    if (!passwordOutcomeUnknown && !passwordLoading && !passwordChallenge &&
+        (passwordError || recovery.current)) currentPasswordRef.current?.focus();
+    recovery.current = passwordOutcomeUnknown;
+  }, [passwordError, passwordLoading, passwordChallenge, currentPasswordRef, passwordOutcomeUnknown]);
   return (
     <AccessibleDialog
       label="Смена пароля"
       onClose={closePasswordModal}
-      busy={passwordLoading}
+      busy={passwordLoading && !passwordCancellable}
       initialFocus={currentPasswordRef}
       className="max-w-md"
     >
@@ -245,13 +255,13 @@ export function PasswordChangeDialog({
         <Button
           type="button"
           onClick={closePasswordModal}
-          disabled={passwordLoading}
+          disabled={passwordLoading && !passwordCancellable}
           aria-label="Закрыть окно смены пароля"
         >
           Закрыть
         </Button>
       </div>
-      {passwordError && (
+      {passwordError && !passwordOutcomeUnknown && (
         <div
           role="alert"
           className="mb-4 bg-danger-soft border-l-4 border-danger p-3 rounded text-sm text-danger"
@@ -269,8 +279,10 @@ export function PasswordChangeForm({
 }: {
   controller: AccountViewModel;
 }) {
-  const { passwordLoading, closePasswordModal, handleChangePassword } =
+  const { passwordLoading, passwordChallenge, passwordCancellable, closePasswordModal, handleChangePassword } =
     controller;
+  if (controller.passwordOutcomeUnknown) return <PasswordChangeRecovery controller={controller} />;
+  if (passwordChallenge) return <PasswordChangeFactor {...passwordChallenge} />;
   return (
     <form onSubmit={handleChangePassword} className="max-w-md space-y-4">
       <PasswordFields controller={controller} />
@@ -281,12 +293,44 @@ export function PasswordChangeForm({
         <Button
           type="button"
           onClick={closePasswordModal}
-          disabled={passwordLoading}
+          disabled={passwordLoading && !passwordCancellable}
         >
           Отмена
         </Button>
       </div>
     </form>
+  );
+}
+
+function PasswordChangeRecovery({ controller }: { controller: AccountViewModel }) {
+  const checkButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { checkButton.current?.focus(); }, []);
+  const { passwordCheck: recoveryStatus, passwordChecking, checkPasswordOutcome, beginFreshPasswordChange } = controller;
+  return (
+    <div className="space-y-4">
+      <Alert>Не удалось подтвердить результат смены пароля. Повторной отправки не было.</Alert>
+      {recoveryStatus === "unavailable" && (
+        <p role="status" className="text-secondary">
+          Состояние сессии пока неизвестно. Повторите только проверку.
+        </p>
+      )}
+      {recoveryStatus === "active" && (
+        <p role="status" className="text-secondary">
+          Сессия активна, но это не подтверждает результат смены пароля.
+          Для проверки войдите с новым паролем. Или явно начните новую смену с новым подтверждением.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <Button ref={checkButton} type="button" loading={passwordChecking} onClick={() => void checkPasswordOutcome()}>
+          Проверить состояние сессии
+        </Button>
+        {recoveryStatus === "active" && (
+          <Button type="button" disabled={passwordChecking} onClick={beginFreshPasswordChange}>
+            Начать новую смену пароля
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 

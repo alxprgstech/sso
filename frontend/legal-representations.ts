@@ -14,7 +14,8 @@ function legalRequest(req: IncomingMessage) {
 
 function isPlainSpaRequest(request: NonNullable<ReturnType<typeof legalRequest>>): boolean {
   const { accept, hasQuery } = request;
-  return !hasQuery && (!accept || accept === "*/*" || /^text\/html(?:,|$)/i.test(accept));
+  if (hasQuery || Buffer.byteLength(accept, "utf8") > 8192) return false;
+  return !accept || accept === "*/*" || /^text\/html(?:,|$)/i.test(accept);
 }
 
 function legalHeaders(request: IncomingMessage, accept: string): Headers {

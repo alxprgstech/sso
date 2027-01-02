@@ -1,13 +1,17 @@
 """Isolated subprocess tests for SSO runtime Settings; no external service."""
 
+import hashlib
+import importlib.util
 import json
 import os
 import secrets
+import string
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
@@ -33,6 +37,87 @@ class RuntimeSettingsValidationTest(unittest.TestCase):
             .decode("ascii")
         )
 
+    def consumer_request(self, env):
+        # Use the exact vendored CTL module, not a reimplementation
+        # of the consumer's request construction or receipt validation.
+        repo = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location(
+            "sso_ctl_settings_consumer", repo / "deploy/ec2/ssoctl.py"
+        )
+        ctl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ctl)
+        from ctl import settings_probe
+
+        marker = "deploy/runtime-settings-validation.json"
+        raw = (repo / marker).read_bytes()
+        blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+        contract = settings_probe.source_contract(
+            SimpleNamespace(app="sso"),
+            "a" * 40,
+            tree={marker: {"sha": blob, "mode": "100644", "size": len(raw)}},
+            context=repo,
+        )
+        self.assertEqual(contract, {"status": "advertised", "blob": blob})
+        fixture_path = "/usr/local/bin:/usr/bin:/bin"
+        env["PATH"] = fixture_path
+        cmd = [
+            "uvicorn",
+            "app.main:app",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8000",
+            "--no-proxy-headers",
+        ]
+        dockerfile = (repo / "backend/Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("WORKDIR /app\n", dockerfile)
+        self.assertIn("USER 10001:10001\n", dockerfile)
+        self.assertIn(
+            'LABEL tech.alxprgs.runtime-settings-validation="alxprgs.runtime-settings-validation/v1"',
+            dockerfile,
+        )
+        self.assertEqual(json.loads(dockerfile.splitlines()[-1].removeprefix("CMD ")), cmd)
+        request, mount_digests = settings_probe._runtime_request(
+            "sso",
+            "sha256:" + "1" * 64,
+            {"Env": ["PATH=" + fixture_path], "User": "10001:10001", "Cmd": cmd},
+            "app",
+            {"environment": env},
+        )
+        self.assertEqual(mount_digests, {})
+        self.assertEqual(request["WorkingDir"], "/app")
+        self.assertEqual(request["User"], "10001:10001")
+        self.assertTrue(request["NetworkDisabled"])
+        self.assertEqual(request["HostConfig"]["NetworkMode"], "none")
+        self.assertTrue(request["HostConfig"]["ReadonlyRootfs"])
+        self.assertEqual(request["HostConfig"]["CapDrop"], ["ALL"])
+        self.assertEqual(request["HostConfig"]["Mounts"], [])
+        self.assertEqual(
+            request["Entrypoint"],
+            ["/usr/local/bin/python", "-I", "-B", "-m", "app.validate_settings"],
+        )
+        # Docker itself is covered separately. Substitute only the
+        # isolated native interpreter and fixture cwd in this test.
+        command = [sys.executable, *request["Entrypoint"][1:]]
+        env = dict(entry.split("=", 1) for entry in request["Env"])
+        return ctl, settings_probe, command, env
+
+    def verify_consumer_result(self, ctl, settings_probe, result):
+        receipt = {
+            "returncode": result.returncode,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+        }
+        if result.returncode == 0:
+            settings_probe.verify_probe_receipt("sso", **receipt)
+            with self.assertRaises(ctl.OperationError):
+                settings_probe.verify_probe_receipt(
+                    "sso", **(receipt | {"stdout": result.stdout + b"\n"})
+                )
+        else:
+            with self.assertRaises(ctl.OperationError):
+                settings_probe.verify_probe_receipt("sso", **receipt)
+
     def invoke(
         self,
         *,
@@ -41,13 +126,14 @@ class RuntimeSettingsValidationTest(unittest.TestCase):
         ambient=None,
         args=(),
         audit=False,
+        consumer=False,
         **overrides,
     ):
         origin = "https://auth.example.invalid"
         env = {
             "PATH": os.defpath,
             "ENVIRONMENT": "production",
-            "SESSION_SECRET_KEY": secrets.token_hex(64),
+            "SESSION_SECRET_KEY": secrets.token_hex(64) + string.ascii_uppercase,
             "TOTP_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
             "JWT_PRIVATE_KEY_PEM": self.pem,
             "JWT_KEY_ID": "synthetic-acceptance-v1",
@@ -78,6 +164,8 @@ class RuntimeSettingsValidationTest(unittest.TestCase):
             elif ambient == "dangling":
                 (root / ".env").symlink_to(root / "absent")
             command = [sys.executable, "-I", "-B", "-m", "app.validate_settings", *args]
+            if consumer:
+                ctl, settings_probe, command, env = self.consumer_request(env)
             if audit:
                 # The ordinary tests above invoke the actual CLI. This extra
                 # test also detects imports of runtime services and attempts
@@ -135,6 +223,8 @@ raise SystemExit(rc)
                 capture_output=True,
                 timeout=15,
             )
+        if consumer:
+            self.verify_consumer_result(ctl, settings_probe, result)
         self.assertEqual(result.stderr, b"")
         expected = "valid" if result.returncode == 0 else "invalid"
         self.assertIn(result.returncode, (0, 1))
@@ -152,6 +242,12 @@ raise SystemExit(rc)
             + b"\n",
         )
         return result.returncode
+
+    def test_pinned_ctl_accepts_real_settings_receipt(self):
+        self.assertEqual(self.invoke(consumer=True), 0)
+
+    def test_pinned_ctl_refuses_real_invalid_settings_receipt(self):
+        self.assertEqual(self.invoke(consumer=True, ENVIRONMENT="development"), 1)
 
     def test_multiline_production_pem(self):
         self.assertEqual(self.invoke(), 0)
@@ -172,7 +268,9 @@ raise SystemExit(rc)
         )
 
     def test_invalid_key_no_secret_output(self):
-        self.assertEqual(self.invoke(JWT_PRIVATE_KEY_PEM="secret-canary-missing.pem"), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "missing.pem"
+            self.assertEqual(self.invoke(JWT_PRIVATE_KEY_PEM=str(missing)), 1)
 
     def test_development_profile_refused(self):
         self.assertEqual(self.invoke(ENVIRONMENT="development"), 1)
