@@ -3973,3 +3973,24 @@ CodeScene на `5cf9c68`: check success, 3/3 gates passed, аннотаций н
 ## 2026-12-31T03:21:00Z — SSO-EMAIL-RECOVERY-01, чистое независимое ревью
 
 Сонька: CI #217 PASS, CodeScene сложное условие ApiClient исправлено без изменения контракта; CI #218 и CodeScene 3/3 PASS на HEAD 26f7e018. Новый независимый агент без предыдущего контекста выявил P2 несовместимость HTML email с Unicode, P3 неинформативную ошибку политики пароля (422) и P3 отсутствие подсказки об аннулировании старой ссылки. Исправлены все три, без расширения API/RBAC. Локально 125 component PASS, typecheck, typecheck:tests, lint и build PASS; два новых E2E в штатном default-off Playwright harness: нейтральность Unicode/verified и реальный цикл слабый пароль → отказ → reset/reauth → отзыв сессии → одноразовый временный → обязательная смена → вход. Typecheck и сбор тестов PASS, их фактическое исполнение ожидается в CI. Синтетическая база и локальная почта; производственные данные, реальные письма, merge и deploy не затронуты.
+
+
+---
+
+### CTL-RUNTIME-SETTINGS-01 (2026-12-31T06:43:00Z, Сонька)
+- Начало 2026-12-31T06:35:00Z; `backend/app/validate_settings.py` и отдельные subprocess regression tests: 7/7 PASS на Python 3.13.5 с точными hashed Settings/crypto зависимостями и изолированным fixture package, только синтетические данные.
+- [Доказательства и ограничения](tasks/ctl-runtime-settings-validation.md). Независимое ревью и CTL integration ещё нужны; branch-only, PR не открыт (автоматический hosted CI на pull_request main), no merge/release/production.
+
+### CTL-RUNTIME-SETTINGS-01 — согласованный producer v1 (2026-12-31T11:31:00Z, Сонька)
+
+Продолжение с 11:17Z в существующей ветке `new/runtime-settings-validation`, main SSO неизменен `2547331a`. Согласованы source capability marker и image label с CTL #84; CLI отказывает при ambient dotenv и использует точный Settings source-control API, без изменения обычного runtime. В тестах дополнены file-backed previous key/retirement, строгий receipt, отказ extra argv и .env (файл/каталог/dangling symlink), raw LF receipt, отказ casefold duplicate env после cross-review, audit runtime import/network/write, retained violations и точный allowlist app modules. Реальная сборка exact backend wheel хеш-пинованными зависимостями, 14/14 native subprocess PASS, scoped Ruff/format/mypy PASS. Wheel синтетический; marker+image label declared, actual Docker unavailable, CTL consumer/effective mounts и verified-CI не подтверждены. [Доказательства](tasks/ctl-runtime-settings-validation.md). No PR (автозапуск CI/SDK-contract), main/CD/sign/release/ALX-3 не изменялись. Статус in_progress до интеграции.
+
+
+## 2027-01-02T16:29:00+02:00 — SSO-CTL-UX-MARKDOWN-01, начало
+
+Сонька: точный main `2547331aa3d5c3c9e7689fe1397cdc5decff0e41`, существующая ветка `new/runtime-settings-validation` `200387970aae235076bda17c32cc39893e8c81fb`. Раздельная реализация CTL #27/1.4.7, #77 и #70, один интегрированный кандидат и независимое ревью. Без изменений юридического содержимого и производственной инфраструктуры.
+
+
+## 2027-01-02T16:56:37+02:00 — SSO-CTL-UX-MARKDOWN-01, интегрированный кандидат
+
+Сонька: CTL 1.4.7 signed pin/Settings producer, #77 и #70 сведены без переписывания старой ветки; дефекты независимого ревью исправлены. Полный PostgreSQL 1152 PASS + 28 subtests, 16 platform skips и 5 external-email deselected; enabled/disabled 20/4 PASS. Финальный frontend, 688 TLS, статические/secret/dependency gates, точные SHA и ограничения зафиксированы в [матрице](tasks/sso-ctl-ux-markdown-acceptance.md). Не объявлено подтверждение Docker/Browser/live ALX-3. #76 не изменён. Следующий шаг — один Draft PR и отдельная owner acceptance, без выпуска/merge.

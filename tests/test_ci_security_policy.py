@@ -64,8 +64,27 @@ def test_windows_jobs_run_both_shells_and_existing_regressions():
 def test_container_job_keeps_actual_runtime_and_strict_image_audit():
     container = commands(workflow_jobs()["telemetry-container-check"])
     assert "python scripts/check_container_runtime.py" in container
+    assert "python -I -B scripts/check_ctl_settings_image.py" in container
+    assert 'get_build_info()["commit_sha"] == os.environ["ALX_EXPECTED_SHA"]' in container
+    assert "SSO_BACKEND_TEST_IMAGE=$backend_id" in container
     assert "--exit-code 1" in container and "--severity HIGH,CRITICAL" in container
     assert "--ignore-unfixed" not in container
+
+
+def test_cd_policy_checks_all_markdown_profiles_on_real_nginx():
+    job = workflow_jobs()["verify-cd-template"]
+    step = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Verify isolated ALX-3 Markdown HTTP contract"
+    )
+    assert "if" not in step and "continue-on-error" not in step
+    assert step["env"]["PYTHONPATH"] == "backend"
+    source = step["run"]
+    assert "python scripts/check_alx3_markdown.py --nginx" in source
+    assert "deploy/ec2/nginx.conf deploy/nginx.conf frontend/nginx.conf" in source
+    assert '--map-template "$map_template"' in source
+    assert "|| true" not in source and "PYTHONOPTIMIZE" not in source
 
 
 def test_browser_job_keeps_protocol_and_factor_regressions():

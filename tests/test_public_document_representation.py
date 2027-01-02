@@ -173,3 +173,53 @@ def test_maintenance_template_and_install_update_policy():
         in (ROOT / "deploy/ec2/bootstrap.sh").read_text()
     )
     assert 'stage / "public/maintenance.html"' in (ROOT / "scripts/build_ec2_bundle.py").read_text()
+
+
+def test_alx3_markdown_profile_contract():
+    maps = (ROOT / "deploy/alx3/nginx-markdown-maps.conf").read_text(encoding="utf-8")
+    routes = (ROOT / "deploy/alx3/nginx-markdown-routes.conf").read_text(encoding="utf-8")
+    assert set(re.findall(r"^location = (\S+) \{$", routes, re.M)) == set(PATHS)
+    assert set(re.findall(r"^location (\S+) \{$", routes, re.M)) == {"@sso_alx3_markdown_document"}
+    assert routes.count("error_page 418 = @sso_alx3_markdown_document;") == len(PATHS)
+    # Every exact route must retain maintenance behavior despite Nginx's
+    # error_page inheritance rule; the named proxy rechecks the same marker.
+    assert routes.count("error_page 503 /maintenance.html;") == len(PATHS)
+    assert routes.count("if (-f /var/lib/alxprgs-sso-live/maintenance) { return 503; }") == 5
+    assert "proxy_pass http://127.0.0.1:8101;" in routes
+    assert "proxy_pass_request_headers off;" in routes and "proxy_pass_request_body off;" in routes
+    assert "proxy_cache off;" in routes and "proxy_intercept_errors off;" in routes
+    assert set(re.findall(r"proxy_set_header (\S+)", routes)) == {
+        "Content-Length",
+        "Host",
+        "Accept",
+        "If-None-Match",
+        "X-Forwarded-Proto",
+        "X-Forwarded-For",
+    }
+    assert re.search(r'^\s*"GET\|1\|Accept" 1;$', maps, re.M)
+    assert re.search(r'^\s*"HEAD\|1\|Accept" 1;$', maps, re.M)
+    assert set(re.findall(r"^\s+~\^(/[^$]+)\$ Accept;$", maps, re.M)) == set(PATHS)
+    assert '"~*^text/html,.{0,8182}$" 1;' in maps
+    assert 'map "$args|$http_accept"' not in maps
+    assert "add_header Vary $sso_alx3_markdown_vary always;" in routes
+    assert "proxy_hide_header Vary;" in routes
+
+
+@pytest.mark.parametrize(
+    "filename",
+    (
+        "deploy/alx3/nginx-markdown-maps.conf",
+        "deploy/ec2/nginx.conf",
+        "deploy/nginx.conf",
+        "frontend/nginx.conf",
+    ),
+)
+def test_shipped_nginx_maps_use_separate_bounded_negotiation_and_exact_cases(filename):
+    source = (ROOT / filename).read_text(encoding="utf-8")
+    prefix = "sso_alx3_markdown" if filename.startswith("deploy/alx3/") else "sso_public"
+    assert f"map $args ${prefix}_has_args" in source
+    assert f"map $http_accept ${prefix}_fast_html" in source
+    assert f'map "${prefix}_has_args|${prefix}_fast_html" ${prefix}_negotiate' in source
+    assert 'map "$args|$http_accept"' not in source
+    assert '"~*^text/html,.{0,8182}$" 1;' in source
+    assert set(re.findall(r"^\s+~\^(/[^$]+)\$ Accept;$", source, re.M)) == set(PATHS)

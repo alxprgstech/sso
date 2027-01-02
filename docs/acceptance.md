@@ -1,5 +1,9 @@
 # Приёмка ALXPRGS SSO
 
+## SSO-CTL-UX-MARKDOWN-01 — 2027-01-02
+
+Локально: CTL 1.4.7 signed/reproduced, PostgreSQL 1152 PASS + 28 subtests, frontend 21 unit + 141 component, 688 Nginx loopback TLS и независимое review PASS. Полный перечень, SHA и честные ограничения browser/Docker/live/CI — [матрица интегрированного кандидата](tasks/sso-ctl-ux-markdown-acceptance.md). Не production acceptance.
+
 ## SSO-AUDIT-BACKLOG-01 (этап 1/5) — локальная проверка 26.12.2026
 
 Ветка `new/sso-audit-backlog` от `origin/main` `ad327df`; code commit `68aeacd`, Draft PR #74. Реализованы Issues #48, #49, #50, #51, #57: безопасный JSON 503 для временной недоступности БД, устойчивость `AuthContext` к 5xx/network, канонизация email с миграцией `0017_canonical_email_uniqueness` и лимитами схем, актуализация migration head и docs-check. Матрица и доказательства — [docs/tasks/sso-audit-backlog/README.md](tasks/sso-audit-backlog/README.md) и [evidence.md](tasks/sso-audit-backlog/evidence.md), ADR-0040/0041, Playwright-скриншоты в `docs/tasks/sso-audit-backlog/screenshots/`.

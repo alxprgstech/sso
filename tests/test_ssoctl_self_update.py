@@ -101,7 +101,7 @@ def test_pin_is_a_full_committed_delivery_identity():
     assert re.fullmatch(r"[a-f0-9]{40}", PIN["ctl_source_commit"])
     assert re.fullmatch(r"[a-f0-9]{64}", PIN["sha256"])
     assert re.fullmatch(r"[a-f0-9]{64}", PIN["content_sha256"])
-    assert PIN["ctl_version"] == "1.4.2"
+    assert PIN["ctl_version"] == "1.4.7"
 
 
 def test_vendored_artifact_matches_the_pinned_digest():

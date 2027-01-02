@@ -241,11 +241,15 @@ jobs:
           revision=$(git rev-parse HEAD)
           docker build --build-arg ALX_BUILD_SHA="$revision" -f backend/Dockerfile -t sso-backend-check .
           docker build --build-arg ALX_BUILD_SHA="$revision" -f frontend/Dockerfile -t sso-frontend-check .
-          docker run --rm --entrypoint python sso-backend-check -c 'from app.build_info import get_build_info; from app.main import app; assert get_build_info()["version"] == app.version; assert len(get_build_info()["commit_sha"]) == 40'
+          backend_id=$(docker image inspect --format='{{.Id}}' sso-backend-check)
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --no-healthcheck --env "ALX_EXPECTED_SHA=$revision" --entrypoint python "$backend_id" -I -B -c 'import os; from app.build_info import get_build_info; from app.main import app; assert get_build_info()["version"] == app.version; assert get_build_info()["commit_sha"] == os.environ["ALX_EXPECTED_SHA"]'
+          echo "SSO_BACKEND_TEST_IMAGE=$backend_id" >> "$GITHUB_ENV"
           docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --add-host backend:127.0.0.1 --entrypoint nginx sso-frontend-check -t
           docker run --rm --entrypoint sh sso-frontend-check -c 'test -f /usr/share/nginx/html/build-info.json && ! find /usr/share/nginx/html -name "*.map" | grep .'
       - name: Verify fresh Compose runtime and fail-closed DB outage
-        run: python scripts/check_container_runtime.py
+        run: |
+          python -I -B scripts/check_ctl_settings_image.py
+          python scripts/check_container_runtime.py
       - name: Install checksum-pinned official Trivy release
         run: |
           curl --fail --location --proto '=https' --tlsv1.2 -o /tmp/trivy.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz
@@ -296,6 +300,17 @@ jobs:
           bash -n deploy/ec2/upload.sh
           python3 -m pip install --require-hashes -r requirements-lock-hashed.txt
           python3 -m pytest tests/test_ec2_deployment.py tests/test_ssoctl_self_update.py tests/test_ssoctl_self_update_linux.py tests/test_shared_deploy.py tests/test_cd_workflow.py tests/test_cd_identity.py tests/test_deploy_result.py tests/test_public_readiness.py tests/test_backup_collision.py tests/test_ec2_runtime_workspace.py -v
+      - name: Verify isolated ALX-3 Markdown HTTP contract
+        env:
+          PYTHONPATH: backend
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx
+          nginx_path=$(command -v nginx)
+          python scripts/check_alx3_markdown.py --nginx "$nginx_path"
+          for map_template in deploy/ec2/nginx.conf deploy/nginx.conf frontend/nginx.conf; do
+            python scripts/check_alx3_markdown.py --nginx "$nginx_path" --map-template "$map_template"
+          done
       - name: Verify Ubuntu nginx TLS and process locking
         run: |
           docker build -f deploy/ec2/check.Dockerfile -t sso-ec2-check:ci .

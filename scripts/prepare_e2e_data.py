@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # Обеспечиваем доступ к модулям бэкенда и тестов
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -27,8 +28,8 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 from app.core.rbac import ROLE_ADMIN, ROLE_USER
-from app.core.security import encrypt_totp_secret, hash_password
-from app.models.mfa import TOTPCredential
+from app.core.security import encrypt_totp_secret, hash_password, hash_token
+from app.models.mfa import RecoveryCode, TOTPCredential
 from app.models.oidc import OIDCClient, OIDCRedirectUri
 from app.models.system import SystemConfiguration
 from app.models.user import PasswordCredential, Role, User, UserRole
@@ -117,6 +118,58 @@ async def reset_e2e_rate_windows(session: AsyncSession) -> None:
     """Explicit case boundary on a proven, dedicated synthetic test database."""
     await verify_test_database_marker(session)
     await session.execute(text("DELETE FROM privacy_rate_windows"))
+
+
+async def prepare_forced_password_user(
+    session: AsyncSession, user_role: Role, username: str
+) -> None:
+    """One fresh, synthetic, confirmed-factor fixture; callers must verify the DB marker."""
+    if not re.fullmatch(r"force_pw_e2e_[0-9a-f]{12}", username):
+        raise ValueError("Invalid forced-password fixture username")
+    if os.environ.get("REQUIRE_ADMIN_MFA", "").lower() != "true":
+        raise ValueError("Forced-password MFA fixture requires the default-on profile")
+    if await session.scalar(select(User.id).where(User.username == username)):
+        raise ValueError("Forced-password fixture must be fresh")
+    now = datetime.now(timezone.utc)
+    user = User(username=username, email=f"{username}@example.test", email_verified=True)
+    session.add(user)
+    await session.flush()
+    session.add(
+        PasswordCredential(
+            user_id=user.id,
+            password_hash=hash_password("ForcedMfaSyntheticTemp2026!"),  # pragma: allowlist secret
+            requires_change=True,
+            temporary_expires_at=now + timedelta(minutes=15),
+        )
+    )
+    session.add(UserRole(user_id=user.id, role_id=user_role.id))
+    # Same public synthetic TOTP fixture secret as the browser test; never
+    # provision or expose a real account's credentials.
+    session.add(
+        TOTPCredential(
+            user_id=user.id,
+            encrypted_secret=encrypt_totp_secret("JBSWY3DPEHPK3PXP"),  # pragma: allowlist secret
+            is_confirmed=True,
+            confirmed_at=now,
+        )
+    )
+    for label in ("fresh-login", "second-login"):
+        normalized = hashlib.sha256(f"{username}:{label}".encode()).hexdigest()[:32].upper()
+        session.add(RecoveryCode(user_id=user.id, code_hash=hash_token(normalized), is_used=False))
+
+
+async def prepare_forced_password_fixture(username: str) -> None:
+    engine = create_async_engine(get_test_database_url(), echo=False)
+    try:
+        async with AsyncSession(engine) as session:
+            await verify_test_database_marker(session)
+            role = await session.scalar(select(Role).where(Role.name == ROLE_USER))
+            if role is None:
+                raise ValueError("Prepare the isolated E2E fixture roles first")
+            await prepare_forced_password_user(session, role, username)
+            await session.commit()
+    finally:
+        await engine.dispose()
 
 
 async def prepare_e2e_data(*, reset_rate_limits: bool = False) -> None:
@@ -335,5 +388,11 @@ if __name__ == "__main__":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reset-rate-limits", action="store_true")
+    parser.add_argument("--forced-password-user")
     args = parser.parse_args()
-    asyncio.run(prepare_e2e_data(reset_rate_limits=args.reset_rate_limits))
+    if args.forced_password_user:
+        if args.reset_rate_limits:
+            parser.error("Use --forced-password-user separately from resetting rate limits")
+        asyncio.run(prepare_forced_password_fixture(args.forced_password_user))
+    else:
+        asyncio.run(prepare_e2e_data(reset_rate_limits=args.reset_rate_limits))

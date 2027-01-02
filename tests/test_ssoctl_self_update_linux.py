@@ -219,15 +219,17 @@ def test_repeated_updates_never_overwrite_a_backup(operator, monkeypatch):
     monkeypatch.setattr(ctl._fs, "datetime", FrozenDateTime)
     # Distinct deliveries have distinct, monotonically increasing identities.
     # This fixture substitutes only the trusted download boundary.
+    major, minor, previous_patch = map(int, PROVENANCE["ctl_version"].split("."))
+    identity = re.escape(PROVENANCE["ctl_version"].encode("ascii"))
     revisions = [
         re.sub(
-            rb'^(CTL_PROVENANCE = .*?"version": )"1\.4\.2"\}$',
-            lambda m: m[1] + f'"1.4.{version}"}}'.encode(),
+            rb'^(CTL_PROVENANCE = .*?"version": )"' + identity + rb'"\}$',
+            lambda m: m[1] + f'"{major}.{minor}.{version}"}}'.encode(),
             SOURCE,
             count=1,
             flags=re.MULTILINE,
         )
-        for version in range(3, 8)
+        for version in range(previous_patch + 1, previous_patch + 6)
     ]
     assert len(set(revisions)) == 5 and all(candidate != SOURCE for candidate in revisions)
     for candidate in revisions:

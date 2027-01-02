@@ -2,7 +2,6 @@ import { test, expect, type Page } from "@playwright/test";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { acceptDocumentsAfterLogin } from "./helpers/legal";
-import { confirmSensitiveAction } from "./helpers/reauthentication";
 
 const password = "ProtocolBrowserSynthetic2026!";
 const callback = "http://localhost:8001/callback";
@@ -70,23 +69,23 @@ async function changePasswordWithAccessibleProof(page: Page) {
   await page.goto("/account/security");
   await page.getByRole("button", { name: "Изменить пароль", exact: true }).click();
   const dialog = page.getByRole("dialog",{name:"Смена пароля",includeHidden:true});
+  await expect(dialog.getByLabel("Текущий пароль")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Изменить пароль", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Изменить пароль", exact: true }).click();
+  await expect(dialog.getByLabel("Текущий пароль")).toHaveValue("");
   await dialog.getByLabel("Текущий пароль").fill(password);
   await dialog.getByLabel("Новый пароль (мин. 15 символов)").fill("NewProtocolBrowserSynthetic2026!");
   await dialog.getByLabel("Подтверждение нового пароля").fill("NewProtocolBrowserSynthetic2026!");
+  const started = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/reauthentication") && r.request().method() === "POST");
+  const changed = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/change-password") && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "Сохранить новый пароль" }).click();
-  const proofDialog = page.getByRole("dialog", { name: "Подтверждение чувствительной операции" });
-  await expect(proofDialog).toBeVisible();
-  await expect(dialog).toHaveJSProperty("inert", true);
-  await proofDialog.getByLabel("Текущий пароль").focus();
-  await page.keyboard.press("Shift+Tab");
-  await expect(proofDialog.getByRole("button", { name: "Подтвердить", exact: true })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(proofDialog).toBeHidden();
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toHaveJSProperty("inert", false);
-  await expect(dialog.getByRole("button", { name: "Сохранить новый пароль" })).toBeEnabled();
-  await dialog.getByRole("button", { name: "Сохранить новый пароль" }).click();
-  await confirmSensitiveAction(page, password);
+  expect((await started).status()).toBe(200);
+  const result = await changed;
+  expect(result.status()).toBe(200);
+  expect(result.request().headers()["x-reauthentication"]).toBeTruthy();
+  await expect(page.getByRole("dialog", { name: "Подтверждение чувствительной операции" })).toHaveCount(0);
   await expect(dialog).toBeHidden();
 }
 

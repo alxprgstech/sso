@@ -1,4 +1,4 @@
-"""Explicit candidate-only CTL 1.4.2 consumer scenarios; no production host.
+"""Explicit candidate-only CTL 1.4.7 consumer scenarios; no production host.
 
 The signed gate in scripts/check_ctl_signed_pin.py supplies the independently
 verified export. Direct invocation with a separately built unsigned candidate
@@ -65,7 +65,7 @@ def candidate(tmp_path_factory):
         pytest.fail("CTL consumer acceptance requires Linux POSIX filesystem semantics")
     data = required_candidate_path("SSO_CTL_CANDIDATE_ARTIFACT").read_bytes()
     record = json.loads(required_candidate_path("SSO_CTL_CANDIDATE_RECORD").read_bytes())
-    assert record["ctl_version"] == "1.4.2"
+    assert record["ctl_version"] == "1.4.7"
     assert record["target"] == "sso" and record["ctl_repository"] == "alxprgstech/ctl"
     assert hashlib.sha256(data).hexdigest() == record["sha256"]
     stage = tmp_path_factory.mktemp("consumer-entry")

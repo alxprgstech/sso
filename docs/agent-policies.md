@@ -52,7 +52,7 @@ Explicitly-disabled профиль существует только как яв
 | --- | --- |
 | Python | Ruff, проверка типов, pytest: unit + integration на PostgreSQL. |
 | Frontend | ESLint, TypeScript typecheck, компонентные тесты, production build. |
-| E2E | Playwright: вход/выход, два SSO-клиента, администратор, default-on и explicit-disabled; виртуальный WebAuthn authenticator. |
+| E2E | Playwright: вход/выход, два SSO-клиента, администратор, default-on и explicit-disabled; виртуальный WebAuthn authenticator. Для UX/auth — полный пользовательский путь, количество вводов/подтверждений, отказ/отмена/retry/истечение сессии, keyboard и desktop/mobile в обеих темах. |
 | SDK | Сборка wheel/sdist, установка в чистую среду, тесты токенов/JWKS/ошибок и запуск примеров. |
 | Эксплуатация | Чистый Compose запуск, миграции, health/readiness, backup/restore на отдельной БД. |
 | Безопасность | Сканирование зависимостей/секретов, отрицательные сценарии OIDC, RBAC/IDOR, CSRF, replay и гонки. |

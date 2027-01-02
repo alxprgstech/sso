@@ -19,6 +19,7 @@ vi.mock("qrcode.react", () => ({
 
 const apiMock = vi.hoisted(() => ({
   setReauthenticationHandler: vi.fn(),
+  setCsrfToken: vi.fn(),
   startReauthentication: vi.fn(),
   confirmReauthentication: vi.fn(),
   getCapabilities: vi.fn(),
@@ -385,6 +386,7 @@ describe("server capabilities and account flows", () => {
     expect(apiMock.changePassword).toHaveBeenCalledWith(
       "CurrentPassword123!",
       "NewPasswordRegression2026!",
+      expect.objectContaining({ signal: expect.any(AbortSignal), confirmFactor: expect.any(Function) }),
     );
     expect(screen.getByText("Пароль обновлён")).toBeTruthy();
     expect(apiMock.getSessions).not.toHaveBeenCalled();
@@ -776,4 +778,44 @@ describe("administration form and asynchronous search regressions", () => {
     );
     expect(screen.getByText("current_result")).toBeTruthy();
   });
+});
+
+
+it("keeps the normal-password modal in check-only recovery after a lost final response", async () => {
+  const elevated = { ...admin, has_totp: true, mfa_verified: true, admin_mfa_required: false };
+  const degraded = { ...elevated, mfa_verified: false, admin_mfa_required: true };
+  apiMock.getMe.mockResolvedValueOnce(elevated).mockResolvedValueOnce(degraded);
+  apiMock.getCapabilities.mockResolvedValue({ ...disabled, totp_enabled: true, admin_mfa_required: true });
+  const err = new Error("Не удалось подтвердить результат смены пароля");
+  err.name = "PasswordChangeOutcomeUnknown";
+  apiMock.changePassword.mockRejectedValue(err);
+  window.history.replaceState({}, "", "/account/security");
+  render(<App />);
+  await screen.findByText("подтверждена вторым фактором");
+  const trigger = await screen.findByRole("button", { name: "Изменить пароль" });
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "Смена пароля" });
+  fireEvent.change(within(dialog).getByLabelText("Текущий пароль"), { target: { value: "CurrentPassword123!" } });
+  fireEvent.change(within(dialog).getByLabelText("Новый пароль (мин. 15 символов)"), { target: { value: "NewPasswordRegression2026!" } });
+  fireEvent.change(within(dialog).getByLabelText("Подтверждение нового пароля"), { target: { value: "NewPasswordRegression2026!" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Сохранить новый пароль" }));
+  await within(dialog).findByRole("button", { name: "Проверить состояние сессии" });
+  expect(within(dialog).queryByLabelText("Текущий пароль")).toBeNull();
+  expect(screen.queryByText("подтверждена вторым фактором")).toBeNull();
+  expect(apiMock.clearSessionReadGrant).toHaveBeenCalledTimes(1);
+  expect(apiMock.getMe).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Закрыть окно смены пароля" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Смена пароля" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Изменить пароль" }));
+  const reopened = await screen.findByRole("dialog", { name: "Смена пароля" });
+  expect(within(reopened).queryByLabelText("Текущий пароль")).toBeNull();
+  fireEvent.click(within(reopened).getByRole("button", { name: "Проверить состояние сессии" }));
+  await within(reopened).findByText(/Сессия активна, но это не подтверждает результат/);
+  expect(apiMock.changePassword).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(reopened).getByRole("button", { name: "Начать новую смену пароля" }));
+  const current = await within(reopened).findByLabelText("Текущий пароль");
+  expect(current).toHaveProperty("value", "");
+  await waitFor(() => expect(document.activeElement).toBe(current));
+  expect(apiMock.changePassword).toHaveBeenCalledTimes(1);
 });
